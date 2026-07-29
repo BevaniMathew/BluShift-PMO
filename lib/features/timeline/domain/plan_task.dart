@@ -2,6 +2,22 @@ enum TaskExecutionStatus { notStarted, inProgress, done }
 
 enum TaskHealth { onTrack, atRisk, blocked }
 
+/// A timestamped entry in a task's activity thread — the two-way feedback
+/// channel between the PM and the assigned developer.
+class TaskNote {
+  const TaskNote({
+    required this.id,
+    required this.author,
+    required this.createdAt,
+    required this.text,
+  });
+
+  final String id;
+  final String author;
+  final DateTime createdAt;
+  final String text;
+}
+
 class PlanTask {
   const PlanTask({
     required this.id,
@@ -22,6 +38,8 @@ class PlanTask {
     this.effectiveEndDate,
     this.executionStatus = TaskExecutionStatus.notStarted,
     this.health = TaskHealth.onTrack,
+    this.notes = const [],
+    this.awaitingDecision = false,
   });
 
   final String id;
@@ -42,6 +60,11 @@ class PlanTask {
   final DateTime? effectiveEndDate;
   final TaskExecutionStatus executionStatus;
   final TaskHealth health;
+  final List<TaskNote> notes;
+
+  /// A developer has submitted an off-plan completion that the PM must resolve
+  /// (shift or hold) before downstream dates move.
+  final bool awaitingDecision;
 
   PlanTask copyWith({
     String? phaseId,
@@ -60,6 +83,8 @@ class PlanTask {
     DateTime? effectiveEndDate,
     TaskExecutionStatus? executionStatus,
     TaskHealth? health,
+    List<TaskNote>? notes,
+    bool? awaitingDecision,
     bool clearParent = false,
     bool clearActualEnd = false,
     bool clearEffectiveEnd = false,
@@ -87,6 +112,8 @@ class PlanTask {
           : effectiveEndDate ?? this.effectiveEndDate,
       executionStatus: executionStatus ?? this.executionStatus,
       health: health ?? this.health,
+      notes: notes ?? this.notes,
+      awaitingDecision: awaitingDecision ?? this.awaitingDecision,
     );
   }
 }

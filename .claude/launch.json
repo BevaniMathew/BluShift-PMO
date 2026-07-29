@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "project-planner-web",
+      "runtimeExecutable": "flutter",
+      "runtimeArgs": ["run", "-t", "lib/preview.dart", "-d", "web-server", "--web-port", "8085", "--web-hostname", "localhost"],
+      "port": 8085
+    }
+  ]
+}
