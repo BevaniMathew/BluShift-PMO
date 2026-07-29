@@ -1,0 +1,34 @@
+import 'package:project_planner/features/timeline/domain/phase.dart';
+import 'package:project_planner/features/timeline/domain/plan_task.dart';
+import 'package:project_planner/features/timeline/domain/schedule_change.dart';
+import 'package:project_planner/features/timeline/domain/task_allocation.dart';
+
+abstract interface class ProjectPlanRepository {
+  List<Phase> getPhases(String projectId);
+
+  List<PlanTask> getTasks(String projectId);
+
+  Phase addPhase({required String projectId, required String name});
+
+  Phase renamePhase({required String phaseId, required String name});
+
+  void movePhase({required String phaseId, required int direction});
+
+  bool deletePhase(String phaseId);
+
+  PlanTask saveTask(PlanTask task);
+
+  void moveTask({required String taskId, required int direction});
+
+  void deleteTask(String taskId);
+
+  List<ScheduleChange> getScheduleChanges(String projectId);
+
+  void addScheduleChange(ScheduleChange change);
+
+  List<TaskAllocation> getAllocations(String projectId);
+
+  TaskAllocation saveAllocation(TaskAllocation allocation);
+
+  void deleteAllocation(String allocationId);
+}
