@@ -1,5 +1,6 @@
 import 'package:project_planner/features/timeline/domain/phase.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
+import 'package:project_planner/features/timeline/domain/project_event.dart';
 import 'package:project_planner/features/timeline/domain/schedule_change.dart';
 import 'package:project_planner/features/timeline/domain/task_allocation.dart';
 
@@ -8,7 +9,12 @@ abstract interface class ProjectPlanRepository {
 
   List<PlanTask> getTasks(String projectId);
 
-  Phase addPhase({required String projectId, required String name});
+  Phase addPhase({
+    required String projectId,
+    required String name,
+    DateTime? startDate,
+    DateTime? endDate,
+  });
 
   Phase renamePhase({required String phaseId, required String name});
 
@@ -31,4 +37,8 @@ abstract interface class ProjectPlanRepository {
   TaskAllocation saveAllocation(TaskAllocation allocation);
 
   void deleteAllocation(String allocationId);
+
+  List<ProjectEvent> getEvents(String projectId);
+
+  void addEvent(ProjectEvent event);
 }

@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:project_planner/features/projects/presentation/create_project_dialog.dart';
+import 'package:project_planner/core/format.dart';
 import 'package:project_planner/features/timeline/domain/phase.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
+import 'package:project_planner/features/people/people_repository.dart';
+import 'package:project_planner/features/timeline/domain/task_allocation.dart';
+import 'package:project_planner/features/timeline/presentation/assignees_editor.dart';
 import 'package:project_planner/features/timeline/presentation/dependency_picker.dart';
+import 'package:project_planner/features/timeline/presentation/task_activity.dart';
 import 'package:scheduling_engine/scheduling_engine.dart';
 
 Future<PlanTask?> showActiveTaskDialog({
@@ -11,6 +15,12 @@ Future<PlanTask?> showActiveTaskDialog({
   required ScheduledTask scheduled,
   required List<Phase> phases,
   required List<PlanTask> tasks,
+  required String authorName,
+  required List<TaskAllocation> assignees,
+  required List<Person> people,
+  required ValueChanged<TaskAllocation> onAssign,
+  required ValueChanged<String> onUnassign,
+  required ValueChanged<List<TaskNote>> onNotesChanged,
 }) {
   return showDialog<PlanTask>(
     context: context,
@@ -19,6 +29,12 @@ Future<PlanTask?> showActiveTaskDialog({
       scheduled: scheduled,
       phases: phases,
       tasks: tasks,
+      authorName: authorName,
+      assignees: assignees,
+      people: people,
+      onAssign: onAssign,
+      onUnassign: onUnassign,
+      onNotesChanged: onNotesChanged,
     ),
   );
 }
@@ -29,12 +45,24 @@ class _ActiveTaskDialog extends StatefulWidget {
     required this.scheduled,
     required this.phases,
     required this.tasks,
+    required this.authorName,
+    required this.assignees,
+    required this.people,
+    required this.onAssign,
+    required this.onUnassign,
+    required this.onNotesChanged,
   });
 
   final PlanTask task;
   final ScheduledTask scheduled;
   final List<Phase> phases;
   final List<PlanTask> tasks;
+  final String authorName;
+  final List<TaskAllocation> assignees;
+  final List<Person> people;
+  final ValueChanged<TaskAllocation> onAssign;
+  final ValueChanged<String> onUnassign;
+  final ValueChanged<List<TaskNote>> onNotesChanged;
 
   @override
   State<_ActiveTaskDialog> createState() => _ActiveTaskDialogState();
@@ -50,6 +78,7 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
   late Set<String> _dependencyIds;
   late TaskHealth _health;
   DateTime? _actualEnd;
+  late List<TaskNote> _notes;
 
   @override
   void initState() {
@@ -64,6 +93,7 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
     _dependencyIds = {...widget.task.dependencyTaskIds};
     _health = widget.task.health;
     _actualEnd = widget.task.actualEndDate;
+    _notes = widget.task.notes;
   }
 
   @override
@@ -146,6 +176,7 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
             ? TaskExecutionStatus.inProgress
             : TaskExecutionStatus.notStarted,
         health: _health,
+        notes: _notes,
       ),
     );
   }
@@ -236,7 +267,9 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
                     Expanded(
                       child: TextFormField(
                         controller: _ownerController,
-                        decoration: const InputDecoration(labelText: 'Owner'),
+                        decoration: const InputDecoration(
+                          labelText: 'Lead (accountable)',
+                        ),
                         validator: _required,
                       ),
                     ),
@@ -338,6 +371,24 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
                       const Text('Protected'),
                     ],
                   ),
+                ),
+                const SizedBox(height: 16),
+                AssigneesEditor(
+                  assignees: widget.assignees,
+                  people: widget.people,
+                  projectId: widget.task.projectId,
+                  taskId: widget.task.id,
+                  onAssign: widget.onAssign,
+                  onUnassign: widget.onUnassign,
+                ),
+                const SizedBox(height: 16),
+                TaskActivityThread(
+                  notes: _notes,
+                  authorName: widget.authorName,
+                  onChanged: (value) {
+                    _notes = value;
+                    widget.onNotesChanged(value);
+                  },
                 ),
               ],
             ),

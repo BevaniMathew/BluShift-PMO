@@ -29,6 +29,7 @@ environment:
 # versions available, run `flutter pub outdated`.
 dependencies:
   cloud_firestore: ^6.7.1
+  fl_chart: ^0.69.0
   firebase_auth: ^6.5.6
   firebase_core: ^4.12.1
   flutter:

@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:project_planner/core/theme/app_theme.dart';
 
 const allowedGoogleEmail = 'bevani.mathew@blu-shift.co.za';
 
@@ -72,7 +73,7 @@ class _SignInPageState extends State<_SignInPage> {
                   const Icon(
                     Icons.calendar_month_outlined,
                     size: 48,
-                    color: Color(0xFF246BFD),
+                    color: BluShift.blue,
                   ),
                   const SizedBox(height: 18),
                   Text(

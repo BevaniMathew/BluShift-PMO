@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:project_planner/core/auth/auth_gate.dart';
 import 'package:project_planner/core/firebase/firebase_repositories.dart';
+import 'package:project_planner/core/shell/workspace_root.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
+import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/data/in_memory_project_repository.dart';
-import 'package:project_planner/features/projects/presentation/projects_page.dart';
 import 'package:project_planner/features/timeline/data/in_memory_project_plan_repository.dart';
 
 class ProjectPlannerApp extends StatefulWidget {
@@ -18,12 +19,14 @@ class ProjectPlannerApp extends StatefulWidget {
 class _ProjectPlannerAppState extends State<ProjectPlannerApp> {
   late final InMemoryProjectRepository _repository;
   late final InMemoryProjectPlanRepository _planRepository;
+  late final PeopleRepository _peopleRepository;
 
   @override
   void initState() {
     super.initState();
     _repository = InMemoryProjectRepository.seeded();
     _planRepository = InMemoryProjectPlanRepository.seeded();
+    _peopleRepository = PeopleRepository.seeded();
   }
 
   @override
@@ -33,17 +36,20 @@ class _ProjectPlannerAppState extends State<ProjectPlannerApp> {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       home: widget.useFirebase
-          ? const AuthGate(child: _FirebaseWorkspace())
-          : ProjectsPage(
+          ? AuthGate(child: _FirebaseWorkspace(peopleRepository: _peopleRepository))
+          : WorkspaceRoot(
               repository: _repository,
               planRepository: _planRepository,
+              peopleRepository: _peopleRepository,
             ),
     );
   }
 }
 
 class _FirebaseWorkspace extends StatefulWidget {
-  const _FirebaseWorkspace();
+  const _FirebaseWorkspace({required this.peopleRepository});
+
+  final PeopleRepository peopleRepository;
 
   @override
   State<_FirebaseWorkspace> createState() => _FirebaseWorkspaceState();
@@ -91,9 +97,10 @@ class _FirebaseWorkspaceState extends State<_FirebaseWorkspace> {
             body: Center(child: CircularProgressIndicator()),
           );
         }
-        return ProjectsPage(
+        return WorkspaceRoot(
           repository: repositories.projects,
           planRepository: repositories.plans,
+          peopleRepository: widget.peopleRepository,
         );
       },
     );

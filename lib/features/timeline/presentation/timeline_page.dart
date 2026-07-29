@@ -1,15 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:project_planner/core/shell/app_sidebar.dart';
+import 'package:project_planner/core/theme/app_theme.dart';
 import 'package:project_planner/features/framework/presentation/framework_view.dart';
+import 'package:project_planner/features/commercials/commercials_view.dart';
+import 'package:project_planner/features/commercials/margin.dart';
+import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
-import 'package:project_planner/features/projects/presentation/create_project_dialog.dart';
+import 'package:project_planner/core/format.dart';
 import 'package:project_planner/features/projects/presentation/project_overview_view.dart';
 import 'package:project_planner/features/timeline/domain/phase.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
+import 'package:project_planner/features/timeline/domain/project_event.dart';
 import 'package:project_planner/features/timeline/domain/project_plan_repository.dart';
 import 'package:project_planner/features/timeline/domain/schedule_change.dart';
+import 'package:project_planner/features/timeline/domain/task_allocation.dart';
 import 'package:project_planner/features/timeline/presentation/active_task_dialog.dart';
 import 'package:project_planner/features/timeline/presentation/allocation_view.dart';
+import 'package:project_planner/features/timeline/presentation/delivery_kanban_view.dart';
 import 'package:project_planner/features/timeline/presentation/gantt_board.dart';
 import 'package:project_planner/features/timeline/presentation/phase_dialog.dart';
 import 'package:project_planner/features/timeline/presentation/plan_revision_dialog.dart';
@@ -23,11 +31,15 @@ class TimelinePage extends StatefulWidget {
     required this.project,
     required this.projectRepository,
     required this.repository,
+    required this.peopleRepository,
+    this.currentPersonName = 'Bevani',
   });
 
   final Project project;
   final ProjectRepository projectRepository;
   final ProjectPlanRepository repository;
+  final PeopleRepository peopleRepository;
+  final String currentPersonName;
 
   @override
   State<TimelinePage> createState() => _TimelinePageState();
@@ -46,9 +58,8 @@ class _TimelinePageState extends State<TimelinePage> {
   void initState() {
     super.initState();
     _project = widget.project;
-    _selectedView = _project.status == ProjectStatus.active
-        ? 'timeline'
-        : 'overview';
+    // Always land on Overview first, whatever the project status.
+    _selectedView = 'overview';
   }
 
   List<Phase> get _phases => widget.repository.getPhases(_project.id);
@@ -134,6 +145,207 @@ class _TimelinePageState extends State<TimelinePage> {
     setState(() {});
   }
 
+  void _logEvent(
+    EventKind kind,
+    String summary, {
+    String? taskName,
+    String? actor,
+  }) {
+    widget.repository.addEvent(
+      ProjectEvent(
+        id: 'evt-${DateTime.now().microsecondsSinceEpoch}',
+        projectId: _project.id,
+        at: DateTime.now(),
+        kind: kind,
+        summary: summary,
+        taskName: taskName,
+        actor: actor,
+      ),
+    );
+  }
+
+  List<TaskAllocation> _assigneesFor(String taskId) => widget.repository
+      .getAllocations(_project.id)
+      .where((a) => a.taskId == taskId)
+      .toList();
+
+  void _assign(TaskAllocation allocation, String taskName) {
+    widget.repository.saveAllocation(allocation);
+    _logEvent(
+      EventKind.assigned,
+      '${allocation.person} assigned · ${allocation.hoursPerDay.round()}h/day',
+      taskName: taskName,
+      actor: widget.currentPersonName,
+    );
+    setState(() {});
+  }
+
+  void _unassign(String allocationId, String taskName) {
+    final match = widget.repository
+        .getAllocations(_project.id)
+        .where((a) => a.id == allocationId)
+        .firstOrNull;
+    widget.repository.deleteAllocation(allocationId);
+    if (match != null) {
+      _logEvent(
+        EventKind.unassigned,
+        '${match.person} unassigned',
+        taskName: taskName,
+        actor: widget.currentPersonName,
+      );
+    }
+    setState(() {});
+  }
+
+  void _persistNotes(PlanTask task, List<TaskNote> notes) {
+    final fresh = widget.repository
+        .getTasks(_project.id)
+        .firstWhere((t) => t.id == task.id, orElse: () => task);
+    widget.repository.saveTask(fresh.copyWith(notes: notes));
+    if (notes.isNotEmpty) {
+      _logEvent(
+        EventKind.note,
+        notes.last.text,
+        taskName: task.name,
+        actor: notes.last.author,
+      );
+    }
+    setState(() {});
+  }
+
+  void _logTaskChanges(PlanTask before, PlanTask after) {
+    if (after.executionStatus == TaskExecutionStatus.done &&
+        before.executionStatus != TaskExecutionStatus.done) {
+      _logEvent(
+        EventKind.completed,
+        'Completed',
+        taskName: after.name,
+        actor: widget.currentPersonName,
+      );
+    }
+    if (after.health == TaskHealth.blocked &&
+        before.health != TaskHealth.blocked) {
+      _logEvent(EventKind.blocked, 'Flagged blocked', taskName: after.name);
+    } else if (after.health == TaskHealth.atRisk &&
+        before.health != TaskHealth.atRisk) {
+      _logEvent(EventKind.atRisk, 'Flagged at risk', taskName: after.name);
+    }
+  }
+
+  List<MarginSnapshot> _snapshotAfter(ScheduleResult schedule) {
+    final m = marginFor(
+      project: _project,
+      allocations: widget.repository.getAllocations(_project.id),
+      schedule: schedule,
+      people: widget.peopleRepository,
+    );
+    return [
+      ..._project.marginTrend,
+      MarginSnapshot(at: DateTime.now(), cost: m.cost, margin: m.margin),
+    ];
+  }
+
+  Widget _buildDelivery(ScheduleResult schedule) {
+    return DeliveryKanbanView(
+      project: _project,
+      phases: _phases,
+      tasks: _tasks,
+      allocations: widget.repository.getAllocations(_project.id),
+      schedule: schedule,
+      people: widget.peopleRepository.getPeople(),
+      onOpenTask: _openTask,
+      onResolvePending: _resolvePending,
+    );
+  }
+
+  /// Resolve a developer-submitted off-plan completion: run the shift-or-hold
+  /// decision the developer deferred to the PM.
+  Future<void> _resolvePending(PlanTask task) async {
+    final currentSchedule = _calculate();
+    final currentTask = currentSchedule.tasks[task.id];
+    final actualEnd = task.actualEndDate;
+    if (currentTask == null || actualEnd == null) return;
+
+    final proposedTrigger = task.copyWith(effectiveEndDate: actualEnd);
+    final proposedTasks = [
+      for (final candidate in _tasks)
+        candidate.id == task.id ? proposedTrigger : candidate,
+    ];
+    ScheduleResult proposedSchedule;
+    try {
+      proposedSchedule = _calculate(proposedTasks);
+    } on ScheduleValidationException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.message)));
+      return;
+    }
+    final items = _scheduleItems(
+      before: currentSchedule,
+      after: proposedSchedule,
+      tasks: proposedTasks,
+      excludedTaskId: task.id,
+    );
+    final decision = await showScheduleImpactDialog(
+      context: context,
+      trigger: task,
+      plannedEnd: currentTask.end,
+      actualEnd: actualEnd,
+      oldProjectEnd: currentSchedule.projectEnd,
+      proposedProjectEnd: proposedSchedule.projectEnd,
+      items: items,
+    );
+    if (decision == null || !mounted) return;
+
+    final appliedTask = decision.confirmed
+        ? proposedTrigger.copyWith(awaitingDecision: false)
+        : task.copyWith(
+            clearEffectiveEnd: true,
+            health: TaskHealth.atRisk,
+            awaitingDecision: false,
+          );
+    widget.repository.saveTask(appliedTask);
+    final appliedProjectEnd = decision.confirmed
+        ? proposedSchedule.projectEnd
+        : currentSchedule.projectEnd;
+    _project = _project.copyWith(
+      plannedEndDate: appliedProjectEnd,
+      marginTrend: _snapshotAfter(
+        decision.confirmed ? proposedSchedule : currentSchedule,
+      ),
+    );
+    widget.projectRepository.saveProject(_project);
+    widget.repository.addScheduleChange(
+      ScheduleChange(
+        id: 'change-${DateTime.now().microsecondsSinceEpoch}',
+        projectId: _project.id,
+        triggerTaskId: task.id,
+        triggerTaskName: task.name,
+        detectedAt: DateTime.now(),
+        plannedEnd: currentTask.end,
+        actualEnd: actualEnd,
+        oldProjectEnd: currentSchedule.projectEnd,
+        proposedProjectEnd: proposedSchedule.projectEnd,
+        appliedProjectEnd: appliedProjectEnd,
+        decision: decision.confirmed
+            ? ScheduleDecision.confirmed
+            : ScheduleDecision.rejected,
+        items: items,
+        note: decision.note,
+      ),
+    );
+    _logEvent(
+      EventKind.decision,
+      decision.confirmed
+          ? 'Shifted dependent dates'
+          : 'Held dependent dates (at risk)',
+      taskName: task.name,
+      actor: widget.currentPersonName,
+    );
+    setState(() {});
+  }
+
   Future<void> _updateActiveTask(PlanTask task) async {
     var currentSchedule = _calculate();
     var currentTask = currentSchedule.tasks[task.id]!;
@@ -143,6 +355,12 @@ class _TimelinePageState extends State<TimelinePage> {
       scheduled: currentTask,
       phases: _phases,
       tasks: _tasks,
+      authorName: widget.currentPersonName,
+      assignees: _assigneesFor(task.id),
+      people: widget.peopleRepository.getPeople(),
+      onAssign: (a) => _assign(a, task.name),
+      onUnassign: (id) => _unassign(id, task.name),
+      onNotesChanged: (notes) => _persistNotes(task, notes),
     );
     if (updated == null || !mounted) return;
     final structureChanged =
@@ -184,6 +402,7 @@ class _TimelinePageState extends State<TimelinePage> {
     final actualEnd = updated.actualEndDate;
     if (actualEnd == null || _sameDate(actualEnd, currentTask.end)) {
       widget.repository.saveTask(updated);
+      _logTaskChanges(task, updated);
       setState(() {});
       return;
     }
@@ -224,10 +443,24 @@ class _TimelinePageState extends State<TimelinePage> {
         ? proposedTrigger
         : updated.copyWith(clearEffectiveEnd: true, health: TaskHealth.atRisk);
     widget.repository.saveTask(appliedTask);
+    _logTaskChanges(task, appliedTask);
+    _logEvent(
+      EventKind.decision,
+      decision.confirmed
+          ? 'Shifted dependent dates'
+          : 'Held dependent dates (at risk)',
+      taskName: task.name,
+      actor: widget.currentPersonName,
+    );
     final appliedProjectEnd = decision.confirmed
         ? proposedSchedule.projectEnd
         : currentSchedule.projectEnd;
-    _project = _project.copyWith(plannedEndDate: appliedProjectEnd);
+    _project = _project.copyWith(
+      plannedEndDate: appliedProjectEnd,
+      marginTrend: _snapshotAfter(
+        decision.confirmed ? proposedSchedule : currentSchedule,
+      ),
+    );
     widget.projectRepository.saveProject(_project);
     widget.repository.addScheduleChange(
       ScheduleChange(
@@ -408,10 +641,25 @@ class _TimelinePageState extends State<TimelinePage> {
         ),
       );
     }
+    final baseline = marginFor(
+      project: _project,
+      allocations: widget.repository.getAllocations(_project.id),
+      schedule: schedule,
+      people: widget.peopleRepository,
+    );
     _project = _project.copyWith(
       status: ProjectStatus.active,
       baselineEndDate: schedule.projectEnd,
       plannedEndDate: schedule.projectEnd,
+      baselineCost: baseline.cost,
+      baselineMargin: baseline.margin,
+      marginTrend: [
+        MarginSnapshot(
+          at: DateTime.now(),
+          cost: baseline.cost,
+          margin: baseline.margin,
+        ),
+      ],
     );
     widget.projectRepository.saveProject(_project);
     setState(() {});
@@ -422,22 +670,66 @@ class _TimelinePageState extends State<TimelinePage> {
     final phases = _phases;
     final tasks = _tasks;
     final schedule = _calculate(tasks);
+    final (statusText, statusColor) = switch (_project.status) {
+      ProjectStatus.planning => ('Planning', BluShift.purple),
+      ProjectStatus.active => ('Active project', BluShift.blue),
+      ProjectStatus.complete => ('Complete', BluShift.green),
+    };
     return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            _WorkspaceHeader(
-              project: _project,
-              selectedView: _selectedView,
-              onViewSelected: (view) => setState(() => _selectedView = view),
-            ),
-            const Divider(height: 1),
-            Expanded(
+      body: Row(
+        children: [
+          AppSidebar(
+            items: const [
+              SidebarItem(
+                id: 'overview',
+                label: 'Overview',
+                icon: Icons.dashboard_outlined,
+              ),
+              SidebarItem(
+                id: 'delivery',
+                label: 'Delivery',
+                icon: Icons.speed_outlined,
+              ),
+              SidebarItem(
+                id: 'timeline',
+                label: 'Timeline',
+                icon: Icons.view_timeline_outlined,
+              ),
+              SidebarItem(
+                id: 'framework',
+                label: 'Framework',
+                icon: Icons.fact_check_outlined,
+              ),
+              SidebarItem(
+                id: 'allocation',
+                label: 'Allocation',
+                icon: Icons.people_alt_outlined,
+              ),
+              SidebarItem(
+                id: 'commercials',
+                label: 'Commercials',
+                icon: Icons.payments_outlined,
+              ),
+              SidebarItem(
+                id: 'changes',
+                label: 'Change Log',
+                icon: Icons.history,
+              ),
+            ],
+            selectedId: _selectedView,
+            onSelect: (view) => setState(() => _selectedView = view),
+            onBack: () => Navigator.of(context).pop(),
+            contextTitle: _project.name,
+            contextSubtitle: statusText,
+            contextColor: statusColor,
+          ),
+          Expanded(
+            child: SafeArea(
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1440),
+                  constraints: const BoxConstraints(maxWidth: 1340),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+                    padding: const EdgeInsets.fromLTRB(28, 24, 28, 24),
                     child: _selectedView == 'overview'
                         ? ProjectOverviewView(
                             project: _project,
@@ -446,6 +738,19 @@ class _TimelinePageState extends State<TimelinePage> {
                                 setState(() => _selectedView = 'timeline'),
                             onOpenFramework: () =>
                                 setState(() => _selectedView = 'framework'),
+                            onOpenDelivery: () =>
+                                setState(() => _selectedView = 'delivery'),
+                          )
+                        : _selectedView == 'delivery'
+                        ? _buildDelivery(schedule)
+                        : _selectedView == 'commercials'
+                        ? CommercialsView(
+                            project: _project,
+                            allocations: widget.repository.getAllocations(
+                              _project.id,
+                            ),
+                            schedule: schedule,
+                            people: widget.peopleRepository,
                           )
                         : _selectedView == 'framework'
                         ? const FrameworkView()
@@ -454,6 +759,7 @@ class _TimelinePageState extends State<TimelinePage> {
                             changes: widget.repository.getScheduleChanges(
                               _project.id,
                             ),
+                            events: widget.repository.getEvents(_project.id),
                           )
                         : _selectedView == 'allocation'
                         ? AllocationView(
@@ -519,73 +825,6 @@ class _TimelinePageState extends State<TimelinePage> {
                   ),
                 ),
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _WorkspaceHeader extends StatelessWidget {
-  const _WorkspaceHeader({
-    required this.project,
-    required this.selectedView,
-    required this.onViewSelected,
-  });
-
-  final Project project;
-  final String selectedView;
-  final ValueChanged<String> onViewSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              IconButton(
-                tooltip: 'Back to projects',
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.arrow_back),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      project.name,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    Text(
-                      project.status == ProjectStatus.planning
-                          ? 'Planning'
-                          : 'Active project',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'overview', label: Text('Overview')),
-                ButtonSegment(value: 'timeline', label: Text('Timeline')),
-                ButtonSegment(value: 'framework', label: Text('Framework')),
-                ButtonSegment(value: 'allocation', label: Text('Allocation')),
-                ButtonSegment(value: 'changes', label: Text('Change Log')),
-              ],
-              selected: {selectedView},
-              onSelectionChanged: (selection) =>
-                  onViewSelected(selection.first),
             ),
           ),
         ],
@@ -677,15 +916,14 @@ class _EndDateBanner extends StatelessWidget {
         targetEnd != null &&
         plannedEnd != null &&
         plannedEnd!.isAfter(targetEnd!);
-    final color = isLate ? const Color(0xFFC45214) : const Color(0xFF19704B);
-    final background = isLate
-        ? const Color(0xFFFFF3EA)
-        : const Color(0xFFECF8F2);
+    final color = isLate ? BluShift.amber : BluShift.green;
+    final background = isLate ? BluShift.amberBg : BluShift.greenBg;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
         color: background,
         borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.25)),
       ),
       child: Row(
         children: [
@@ -734,79 +972,115 @@ class _SummaryLine extends StatelessWidget {
 }
 
 class _ChangeLogView extends StatelessWidget {
-  const _ChangeLogView({required this.changes});
+  const _ChangeLogView({required this.changes, required this.events});
 
   final List<ScheduleChange> changes;
+  final List<ProjectEvent> events;
 
   @override
   Widget build(BuildContext context) {
-    if (changes.isEmpty) {
+    if (changes.isEmpty && events.isEmpty) {
       return const _ComingSoonView(
         icon: Icons.history,
-        title: 'No schedule decisions yet',
-        message: 'Confirmed and rejected completion impacts will appear here.',
+        title: 'No activity yet',
+        message:
+            'Completions, blockers, assignments and schedule decisions will appear here.',
       );
     }
+    final entries = <(DateTime, Widget)>[
+      for (final change in changes) (change.detectedAt, _changeCard(change)),
+      for (final event in events) (event.at, _eventRow(event)),
+    ]..sort((a, b) => b.$1.compareTo(a.$1));
+
     return ListView.separated(
-      itemCount: changes.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 12),
-      itemBuilder: (context, index) {
-        final change = changes[index];
-        final confirmed = change.decision == ScheduleDecision.confirmed;
-        return Card(
-          child: ExpansionTile(
-            leading: CircleAvatar(
-              backgroundColor: confirmed
-                  ? const Color(0xFFECF8F2)
-                  : const Color(0xFFFFF3EA),
-              child: Icon(
-                confirmed ? Icons.check : Icons.warning_amber_rounded,
-                color: confirmed
-                    ? const Color(0xFF19704B)
-                    : const Color(0xFFC45214),
+      itemCount: entries.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) => entries[index].$2,
+    );
+  }
+
+  Widget _eventRow(ProjectEvent event) {
+    final (icon, color) = switch (event.kind) {
+      EventKind.completed => (Icons.check_circle_outline, BluShift.green),
+      EventKind.blocked => (Icons.block, BluShift.red),
+      EventKind.atRisk => (Icons.error_outline, BluShift.amber),
+      EventKind.assigned => (Icons.person_add_alt, BluShift.blue),
+      EventKind.unassigned => (Icons.person_remove_alt_1, BluShift.muted),
+      EventKind.note => (Icons.chat_bubble_outline, BluShift.blue),
+      EventKind.decision => (Icons.gavel_outlined, BluShift.purple),
+      EventKind.revision => (Icons.edit_calendar_outlined, BluShift.purple),
+    };
+    return Card(
+      child: ListTile(
+        leading: Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Icon(icon, color: color, size: 19),
+        ),
+        title: Text(
+          event.taskName == null
+              ? event.summary
+              : '${event.taskName} · ${event.summary}',
+          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+        ),
+        subtitle: Text(
+          '${event.actor == null ? '' : '${event.actor} · '}${formatDate(event.at)}',
+        ),
+      ),
+    );
+  }
+
+  Widget _changeCard(ScheduleChange change) {
+    final confirmed = change.decision == ScheduleDecision.confirmed;
+    return Card(
+      child: ExpansionTile(
+        leading: CircleAvatar(
+          backgroundColor: confirmed ? BluShift.greenBg : BluShift.amberBg,
+          child: Icon(
+            confirmed ? Icons.check : Icons.warning_amber_rounded,
+            color: confirmed ? BluShift.green : BluShift.amber,
+          ),
+        ),
+        title: Text(change.triggerTaskName),
+        subtitle: Text(
+          '${confirmed ? 'Shifted' : 'Held'} · '
+          '${formatDate(change.plannedEnd)} → ${formatDate(change.actualEnd)}',
+        ),
+        trailing: Text(
+          change.appliedProjectEnd == null
+              ? 'No project end'
+              : 'Ends ${formatDate(change.appliedProjectEnd!)}',
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
+        children: [
+          for (final item in change.items)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                children: [
+                  Expanded(child: Text(item.taskName)),
+                  Text(
+                    '${formatDate(item.oldStart)}–${formatDate(item.oldEnd)} → '
+                    '${formatDate(item.proposedStart)}–${formatDate(item.proposedEnd)}',
+                  ),
+                ],
               ),
             ),
-            title: Text(change.triggerTaskName),
-            subtitle: Text(
-              '${confirmed ? 'Confirmed' : 'Rejected'} · '
-              '${formatDate(change.plannedEnd)} → '
-              '${formatDate(change.actualEnd)}',
+          if (change.note != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('Note: ${change.note}'),
+              ),
             ),
-            trailing: Text(
-              change.appliedProjectEnd == null
-                  ? 'No project end'
-                  : 'Project end ${formatDate(change.appliedProjectEnd!)}',
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
-            children: [
-              for (final item in change.items)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 5),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text(item.taskName)),
-                      Text(
-                        '${formatDate(item.oldStart)}–'
-                        '${formatDate(item.oldEnd)} → '
-                        '${formatDate(item.proposedStart)}–'
-                        '${formatDate(item.proposedEnd)}',
-                      ),
-                    ],
-                  ),
-                ),
-              if (change.note != null)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text('Note: ${change.note}'),
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
+        ],
+      ),
     );
   }
 }

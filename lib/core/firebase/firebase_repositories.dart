@@ -7,6 +7,7 @@ import 'package:project_planner/features/projects/domain/project_repository.dart
 import 'package:project_planner/features/timeline/data/in_memory_project_plan_repository.dart';
 import 'package:project_planner/features/timeline/domain/phase.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
+import 'package:project_planner/features/timeline/domain/project_event.dart';
 import 'package:project_planner/features/timeline/domain/project_plan_repository.dart';
 import 'package:project_planner/features/timeline/domain/schedule_change.dart';
 import 'package:project_planner/features/timeline/domain/task_allocation.dart';
@@ -31,6 +32,7 @@ class FirebaseRepositories {
     final tasks = <PlanTask>[];
     final changes = <ScheduleChange>[];
     final allocations = <TaskAllocation>[];
+    final events = <ProjectEvent>[];
     for (final project in projects) {
       final root = firestore.collection('projects').doc(project.id);
       final snapshots = await Future.wait([
@@ -38,6 +40,7 @@ class FirebaseRepositories {
         root.collection('tasks').get(),
         root.collection('scheduleChanges').get(),
         root.collection('allocations').get(),
+        root.collection('events').get(),
       ]);
       phases.addAll(
         snapshots[0].docs.map(
@@ -59,6 +62,11 @@ class FirebaseRepositories {
           (doc) => _allocationFromMap(project.id, doc.id, doc.data()),
         ),
       );
+      events.addAll(
+        snapshots[4].docs.map(
+          (doc) => _eventFromMap(project.id, doc.id, doc.data()),
+        ),
+      );
     }
     return _build(
       firestore,
@@ -67,6 +75,7 @@ class FirebaseRepositories {
       tasks: tasks,
       changes: changes,
       allocations: allocations,
+      events: events,
     );
   }
 
@@ -78,11 +87,13 @@ class FirebaseRepositories {
     final tasks = <PlanTask>[];
     final changes = <ScheduleChange>[];
     final allocations = <TaskAllocation>[];
+    final events = <ProjectEvent>[];
     for (final project in projects) {
       phases.addAll(planSeed.getPhases(project.id));
       tasks.addAll(planSeed.getTasks(project.id));
       changes.addAll(planSeed.getScheduleChanges(project.id));
       allocations.addAll(planSeed.getAllocations(project.id));
+      events.addAll(planSeed.getEvents(project.id));
     }
     final repositories = _build(
       firestore,
@@ -91,6 +102,7 @@ class FirebaseRepositories {
       tasks: tasks,
       changes: changes,
       allocations: allocations,
+      events: events,
     );
     await (repositories.projects as _FirestoreProjectRepository).syncAll();
     await (repositories.plans as _FirestorePlanRepository).syncAll(projects);
@@ -104,6 +116,7 @@ class FirebaseRepositories {
     required List<PlanTask> tasks,
     required List<ScheduleChange> changes,
     required List<TaskAllocation> allocations,
+    required List<ProjectEvent> events,
   }) {
     return FirebaseRepositories._(
       projects: _FirestoreProjectRepository(
@@ -118,6 +131,7 @@ class FirebaseRepositories {
           tasks: tasks,
           changes: changes,
           allocations: allocations,
+          events: events,
         ),
       ),
     );
@@ -134,19 +148,7 @@ class _FirestoreProjectRepository implements ProjectRepository {
   List<Project> getProjects() => _cache.getProjects();
 
   @override
-  Project createProject({
-    required String name,
-    required DateTime startDate,
-    DateTime? targetEndDate,
-  }) {
-    final project = _cache.createProject(
-      name: name,
-      startDate: startDate,
-      targetEndDate: targetEndDate,
-    );
-    unawaited(_save(project));
-    return project;
-  }
+  String nextProjectId() => _cache.nextProjectId();
 
   @override
   Project saveProject(Project project) {
@@ -200,6 +202,9 @@ class _FirestorePlanRepository implements ProjectPlanRepository {
         _allocationToMap(allocation),
       );
     }
+    for (final event in _cache.getEvents(projectId)) {
+      batch.set(root.collection('events').doc(event.id), _eventToMap(event));
+    }
     await batch.commit();
   }
 
@@ -218,9 +223,19 @@ class _FirestorePlanRepository implements ProjectPlanRepository {
       _cache.getAllocations(projectId);
 
   @override
-  Phase addPhase({required String projectId, required String name}) {
+  Phase addPhase({
+    required String projectId,
+    required String name,
+    DateTime? startDate,
+    DateTime? endDate,
+  }) {
     _projectIds.add(projectId);
-    final value = _cache.addPhase(projectId: projectId, name: name);
+    final value = _cache.addPhase(
+      projectId: projectId,
+      name: name,
+      startDate: startDate,
+      endDate: endDate,
+    );
     unawaited(
       _root(
         projectId,
@@ -356,6 +371,20 @@ class _FirestorePlanRepository implements ProjectPlanRepository {
       ).collection('allocations').doc(allocationId).delete(),
     );
   }
+
+  @override
+  List<ProjectEvent> getEvents(String projectId) =>
+      _cache.getEvents(projectId);
+
+  @override
+  void addEvent(ProjectEvent event) {
+    _cache.addEvent(event);
+    unawaited(
+      _root(
+        event.projectId,
+      ).collection('events').doc(event.id).set(_eventToMap(event)),
+    );
+  }
 }
 
 Map<String, dynamic> _projectToMap(Project value) => {
@@ -367,6 +396,38 @@ Map<String, dynamic> _projectToMap(Project value) => {
   'status': value.status.name,
   'progress': value.progress,
   'unresolvedChanges': value.unresolvedChanges,
+  'client': value.client,
+  'code': value.code,
+  'engagementType': value.engagementType.name,
+  'description': value.description,
+  'timezone': value.timezone,
+  'contractType': value.contractType?.name,
+  'currency': value.currency,
+  'salePrice': value.salePrice,
+  'budgetedHours': value.budgetedHours,
+  'sowReference': value.sowReference,
+  'baselineCost': value.baselineCost,
+  'baselineMargin': value.baselineMargin,
+  'marginTrend': value.marginTrend
+      .map(
+        (s) => {
+          'at': Timestamp.fromDate(s.at),
+          'cost': s.cost,
+          'margin': s.margin,
+        },
+      )
+      .toList(),
+  'projectManager': value.projectManager,
+  'sponsor': value.sponsor,
+  'team': value.team,
+  'stakeholders': value.stakeholders
+      .map((s) => {'name': s.name, 'role': s.role})
+      .toList(),
+  'parentProjectId': value.parentProjectId,
+  'selectedStageNumbers': value.selectedStageNumbers,
+  'sprintLengthWeeks': value.sprintLengthWeeks,
+  'sprintCount': value.sprintCount,
+  'featuresPerSprint': value.featuresPerSprint,
 };
 
 Project _projectFromMap(String id, Map<String, dynamic> map) => Project(
@@ -379,11 +440,56 @@ Project _projectFromMap(String id, Map<String, dynamic> map) => Project(
   status: ProjectStatus.values.byName(map['status'] as String),
   progress: (map['progress'] as num).toInt(),
   unresolvedChanges: (map['unresolvedChanges'] as num?)?.toInt() ?? 0,
+  client: map['client'] as String? ?? '',
+  code: map['code'] as String?,
+  engagementType: EngagementType.values.byName(
+    map['engagementType'] as String? ?? 'fullDelivery',
+  ),
+  description: map['description'] as String?,
+  timezone: map['timezone'] as String? ?? 'Africa/Johannesburg',
+  contractType: map['contractType'] == null
+      ? null
+      : ContractType.values.byName(map['contractType'] as String),
+  currency: map['currency'] as String? ?? 'ZAR',
+  salePrice: (map['salePrice'] as num?)?.toDouble(),
+  budgetedHours: (map['budgetedHours'] as num?)?.toDouble(),
+  sowReference: map['sowReference'] as String?,
+  baselineCost: (map['baselineCost'] as num?)?.toDouble(),
+  baselineMargin: (map['baselineMargin'] as num?)?.toDouble(),
+  marginTrend: [
+    for (final raw in map['marginTrend'] as List? ?? const [])
+      MarginSnapshot(
+        at: _date((raw as Map<String, dynamic>)['at'])!,
+        cost: (raw['cost'] as num).toDouble(),
+        margin: (raw['margin'] as num).toDouble(),
+      ),
+  ],
+  projectManager: map['projectManager'] as String?,
+  sponsor: map['sponsor'] as String?,
+  team: List<String>.from(map['team'] as List? ?? const []),
+  stakeholders: [
+    for (final raw in map['stakeholders'] as List? ?? const [])
+      Stakeholder(
+        name: (raw as Map<String, dynamic>)['name'] as String,
+        role: raw['role'] as String? ?? '',
+      ),
+  ],
+  parentProjectId: map['parentProjectId'] as String?,
+  selectedStageNumbers: List<int>.from(
+    (map['selectedStageNumbers'] as List? ?? const []).map(
+      (e) => (e as num).toInt(),
+    ),
+  ),
+  sprintLengthWeeks: (map['sprintLengthWeeks'] as num?)?.toInt(),
+  sprintCount: (map['sprintCount'] as num?)?.toInt(),
+  featuresPerSprint: (map['featuresPerSprint'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _phaseToMap(Phase value) => {
   'name': value.name,
   'sortOrder': value.sortOrder,
+  'startDate': _timestamp(value.startDate),
+  'endDate': _timestamp(value.endDate),
 };
 
 Phase _phaseFromMap(String projectId, String id, Map<String, dynamic> map) =>
@@ -392,6 +498,8 @@ Phase _phaseFromMap(String projectId, String id, Map<String, dynamic> map) =>
       projectId: projectId,
       name: map['name'] as String,
       sortOrder: (map['sortOrder'] as num).toInt(),
+      startDate: _date(map['startDate']),
+      endDate: _date(map['endDate']),
     );
 
 Map<String, dynamic> _taskToMap(PlanTask value) => {
@@ -411,6 +519,17 @@ Map<String, dynamic> _taskToMap(PlanTask value) => {
   'effectiveEndDate': _timestamp(value.effectiveEndDate),
   'executionStatus': value.executionStatus.name,
   'health': value.health.name,
+  'awaitingDecision': value.awaitingDecision,
+  'notes': value.notes
+      .map(
+        (n) => {
+          'id': n.id,
+          'author': n.author,
+          'createdAt': Timestamp.fromDate(n.createdAt),
+          'text': n.text,
+        },
+      )
+      .toList(),
 };
 
 PlanTask _taskFromMap(String projectId, String id, Map<String, dynamic> map) =>
@@ -437,6 +556,16 @@ PlanTask _taskFromMap(String projectId, String id, Map<String, dynamic> map) =>
         map['executionStatus'] as String? ?? 'notStarted',
       ),
       health: TaskHealth.values.byName(map['health'] as String? ?? 'onTrack'),
+      awaitingDecision: map['awaitingDecision'] as bool? ?? false,
+      notes: [
+        for (final raw in map['notes'] as List? ?? const [])
+          TaskNote(
+            id: (raw as Map<String, dynamic>)['id'] as String,
+            author: raw['author'] as String? ?? '',
+            createdAt: _date(raw['createdAt'])!,
+            text: raw['text'] as String? ?? '',
+          ),
+      ],
     );
 
 Map<String, dynamic> _allocationToMap(TaskAllocation value) => {
@@ -521,6 +650,25 @@ ScheduleChange _changeFromMap(
       ),
   ],
 );
+
+Map<String, dynamic> _eventToMap(ProjectEvent value) => {
+  'at': Timestamp.fromDate(value.at),
+  'kind': value.kind.name,
+  'summary': value.summary,
+  'taskName': value.taskName,
+  'actor': value.actor,
+};
+
+ProjectEvent _eventFromMap(String projectId, String id, Map<String, dynamic> map) =>
+    ProjectEvent(
+      id: id,
+      projectId: projectId,
+      at: _date(map['at'])!,
+      kind: EventKind.values.byName(map['kind'] as String? ?? 'note'),
+      summary: map['summary'] as String? ?? '',
+      taskName: map['taskName'] as String?,
+      actor: map['actor'] as String?,
+    );
 
 Timestamp? _timestamp(DateTime? value) =>
     value == null ? null : Timestamp.fromDate(value);

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:project_planner/core/theme/app_theme.dart';
 import 'package:project_planner/features/timeline/domain/phase.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
 import 'package:scheduling_engine/scheduling_engine.dart';
@@ -70,23 +71,30 @@ class GanttBoard extends StatelessWidget {
         visibleRows.add(_BoardRow.add(phase));
       }
     }
-    final detailsWidth = showDetails ? 390.0 : 230.0;
     final timelineWidth = dates.length * dayWidth;
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        // Keep the details column and the timeline viewport within the
+        // available width so the board never overflows; the timeline scrolls
+        // horizontally within its own viewport instead.
+        final rawDetails = showDetails ? 390.0 : 230.0;
+        final detailsWidth = math.min(
+          rawDetails,
+          math.max(160.0, constraints.maxWidth - 160.0),
+        );
         final viewportWidth = math.max(
-          240.0,
+          160.0,
           constraints.maxWidth - detailsWidth,
         );
         return DecoratedBox(
           decoration: BoxDecoration(
             color: Colors.white,
-            border: Border.all(color: const Color(0xFFE2E7EF)),
-            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: BluShift.border),
+            borderRadius: BorderRadius.circular(12),
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
             child: SingleChildScrollView(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -160,6 +168,13 @@ class GanttBoard extends StatelessWidget {
   }
 }
 
+const _headerLabel = TextStyle(
+  color: BluShift.blueMuted,
+  fontSize: 11,
+  fontWeight: FontWeight.w700,
+  letterSpacing: 1.1,
+);
+
 class _DetailsHeader extends StatelessWidget {
   const _DetailsHeader({required this.showDetails});
 
@@ -169,38 +184,23 @@ class _DetailsHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       height: GanttBoard.rowHeight,
-      decoration: const BoxDecoration(
-        color: Color(0xFFF8FAFD),
-        border: Border(
-          right: BorderSide(color: Color(0xFFE2E7EF)),
-          bottom: BorderSide(color: Color(0xFFE2E7EF)),
-        ),
-      ),
+      decoration: const BoxDecoration(color: BluShift.navy),
       child: Row(
         children: [
           const Expanded(
             child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                'Phase / task',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
+              padding: EdgeInsets.symmetric(horizontal: 14),
+              child: Text('PHASE / TASK', style: _headerLabel),
             ),
           ),
           if (showDetails) ...[
             const SizedBox(
               width: 90,
-              child: Text(
-                'Owner',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
+              child: Text('OWNER', style: _headerLabel),
             ),
             const SizedBox(
               width: 70,
-              child: Text(
-                '% done',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
+              child: Text('% DONE', style: _headerLabel),
             ),
           ],
         ],
@@ -238,10 +238,10 @@ class _DetailsRow extends StatelessWidget {
     return Container(
       height: GanttBoard.rowHeight,
       decoration: BoxDecoration(
-        color: isPhase ? const Color(0xFFF4F6FA) : Colors.white,
+        color: isPhase ? BluShift.wash : Colors.white,
         border: const Border(
-          right: BorderSide(color: Color(0xFFE2E7EF)),
-          bottom: BorderSide(color: Color(0xFFEDF0F5)),
+          right: BorderSide(color: BluShift.border),
+          bottom: BorderSide(color: BluShift.borderSoft),
         ),
       ),
       child: Row(
@@ -305,6 +305,12 @@ class _DetailsRow extends StatelessWidget {
                           fontWeight: isPhase
                               ? FontWeight.w700
                               : FontWeight.w500,
+                          fontSize: isPhase ? 14.5 : 14,
+                          color: isPhase
+                              ? BluShift.navy
+                              : row.isAddRow
+                              ? BluShift.muted
+                              : BluShift.ink,
                         ),
                       ),
                     ),
@@ -347,11 +353,23 @@ class _DetailsRow extends StatelessWidget {
           if (showDetails) ...[
             SizedBox(
               width: 90,
-              child: Text(task?.owner ?? '', overflow: TextOverflow.ellipsis),
+              child: Text(
+                task?.owner ?? '',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13.5, color: BluShift.body),
+              ),
             ),
             SizedBox(
               width: 70,
-              child: Text(task == null ? '' : '${task.percentComplete}%'),
+              child: task == null
+                  ? const SizedBox.shrink()
+                  : Text(
+                      '${task.percentComplete}%',
+                      style: BluShift.mono.copyWith(
+                        fontSize: 13,
+                        color: BluShift.ink,
+                      ),
+                    ),
             ),
           ],
         ],
@@ -383,26 +401,35 @@ class _DateHeader extends StatelessWidget {
               width: GanttBoard.dayWidth,
               decoration: BoxDecoration(
                 color: calendar.isWorkingDay(date)
-                    ? const Color(0xFFF8FAFD)
-                    : const Color(0xFFE8EBF0),
+                    ? BluShift.navy
+                    : BluShift.navyMid,
                 border: Border(
                   left: _sameDate(date, targetDate)
-                      ? const BorderSide(color: Color(0xFFE05B5B), width: 2)
+                      ? const BorderSide(color: BluShift.red, width: 2)
                       : BorderSide.none,
-                  right: const BorderSide(color: Color(0xFFE8ECF2)),
-                  bottom: const BorderSide(color: Color(0xFFE2E7EF)),
+                  right: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
                 ),
               ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    _weekday(date),
-                    style: Theme.of(context).textTheme.bodySmall,
+                    _weekday(date).toUpperCase(),
+                    style: const TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.5,
+                      color: BluShift.blueMuted,
+                    ),
                   ),
+                  const SizedBox(height: 1),
                   Text(
                     '${date.day}',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                    style: BluShift.mono.copyWith(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
                   ),
                 ],
               ),
@@ -456,16 +483,16 @@ class _TimelineRow extends StatelessWidget {
                   width: GanttBoard.dayWidth,
                   decoration: BoxDecoration(
                     color: !calendar.isWorkingDay(dates[index])
-                        ? const Color(0xFFE8EBF0)
+                        ? const Color(0xFFF1F3F7)
                         : phase == null
                         ? Colors.white
-                        : const Color(0xFFF4F6FA),
+                        : BluShift.wash,
                     border: Border(
                       left: _sameDate(dates[index], targetDate)
-                          ? const BorderSide(color: Color(0xFFE05B5B), width: 2)
+                          ? const BorderSide(color: BluShift.red, width: 2)
                           : BorderSide.none,
-                      right: const BorderSide(color: Color(0xFFF0F2F6)),
-                      bottom: const BorderSide(color: Color(0xFFEDF0F5)),
+                      right: const BorderSide(color: BluShift.borderSoft),
+                      bottom: const BorderSide(color: BluShift.borderSoft),
                     ),
                   ),
                 ),
@@ -488,7 +515,7 @@ class _TimelineRow extends StatelessWidget {
                                 child: Container(
                                   width: 18,
                                   height: 18,
-                                  color: const Color(0xFF246BFD),
+                                  color: BluShift.navy,
                                 ),
                               ),
                             ),
@@ -499,8 +526,8 @@ class _TimelineRow extends StatelessWidget {
                           )
                   : DecoratedBox(
                       decoration: BoxDecoration(
-                        color: const Color(0xFF7C6FE8),
-                        borderRadius: BorderRadius.circular(8),
+                        color: BluShift.navyMid,
+                        borderRadius: BorderRadius.circular(6),
                       ),
                     ),
             ),
@@ -513,7 +540,7 @@ class _TimelineRow extends StatelessWidget {
                       GanttBoard.dayWidth -
                   8,
               height: 3,
-              child: const ColoredBox(color: Color(0xFF7B8494)),
+              child: const ColoredBox(color: BluShift.faint),
             ),
           if (row.isAddRow)
             Positioned.fill(
@@ -594,9 +621,14 @@ class _ProgressBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fillColor = switch (task.health) {
-      TaskHealth.onTrack => const Color(0xFF246BFD),
-      TaskHealth.atRisk => const Color(0xFFE58A2B),
-      TaskHealth.blocked => const Color(0xFFD65353),
+      TaskHealth.onTrack => BluShift.blue,
+      TaskHealth.atRisk => BluShift.amber,
+      TaskHealth.blocked => BluShift.red,
+    };
+    final trackColor = switch (task.health) {
+      TaskHealth.onTrack => BluShift.lightBlue,
+      TaskHealth.atRisk => BluShift.amberBg,
+      TaskHealth.blocked => BluShift.redBg,
     };
     return InkWell(
       key: Key('task-bar-${task.id}'),
@@ -607,21 +639,23 @@ class _ProgressBar extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            const ColoredBox(color: Color(0xFFDCE8FF)),
+            ColoredBox(color: trackColor),
             FractionallySizedBox(
               alignment: Alignment.centerLeft,
               widthFactor: task.percentComplete / 100,
               child: ColoredBox(color: fillColor),
             ),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 9),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
                   task.name,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xFF14213B),
+                  style: TextStyle(
+                    color: task.percentComplete >= 55
+                        ? Colors.white
+                        : BluShift.navy,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),

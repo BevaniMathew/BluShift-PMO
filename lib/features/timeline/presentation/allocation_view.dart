@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:project_planner/core/download/download.dart';
-import 'package:project_planner/features/projects/presentation/create_project_dialog.dart';
+import 'package:project_planner/core/theme/app_theme.dart';
+import 'package:project_planner/core/format.dart';
 import 'package:project_planner/features/timeline/domain/allocation_csv.dart';
 import 'package:project_planner/features/timeline/domain/phase.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
@@ -416,18 +417,18 @@ class _HoursCell extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: over
-            ? const Color(0xFFFFE4E1)
+            ? BluShift.redBg
             : hours > 0
-            ? const Color(0xFFE4F0FF)
+            ? BluShift.lightBlue
             : Colors.transparent,
-        border: const Border(left: BorderSide(color: Color(0xFFE6E9EF))),
+        border: const Border(left: BorderSide(color: BluShift.border)),
       ),
       child: hours == 0
-          ? const Text('–', style: TextStyle(color: Color(0xFF9AA2B1)))
+          ? Text('–', style: BluShift.mono.copyWith(color: BluShift.faint))
           : Text(
               '${hours.g}h',
-              style: TextStyle(
-                color: over ? const Color(0xFFB42318) : const Color(0xFF175CD3),
+              style: BluShift.mono.copyWith(
+                color: over ? BluShift.red : BluShift.blueDark,
                 fontWeight: FontWeight.w700,
               ),
             ),
