@@ -3,6 +3,7 @@ import 'package:project_planner/core/auth/auth_gate.dart';
 import 'package:project_planner/core/firebase/firebase_repositories.dart';
 import 'package:project_planner/core/shell/workspace_root.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
+import 'package:project_planner/features/framework/data/recipe_repository.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/data/in_memory_project_repository.dart';
 import 'package:project_planner/features/timeline/data/in_memory_project_plan_repository.dart';
@@ -20,6 +21,7 @@ class _ProjectPlannerAppState extends State<ProjectPlannerApp> {
   late final InMemoryProjectRepository _repository;
   late final InMemoryProjectPlanRepository _planRepository;
   late final PeopleRepository _peopleRepository;
+  late final RecipeRepository _recipeRepository;
 
   @override
   void initState() {
@@ -27,6 +29,7 @@ class _ProjectPlannerAppState extends State<ProjectPlannerApp> {
     _repository = InMemoryProjectRepository.seeded();
     _planRepository = InMemoryProjectPlanRepository.seeded();
     _peopleRepository = PeopleRepository.seeded();
+    _recipeRepository = InMemoryRecipeRepository.seeded();
   }
 
   @override
@@ -36,11 +39,14 @@ class _ProjectPlannerAppState extends State<ProjectPlannerApp> {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       home: widget.useFirebase
-          ? AuthGate(child: _FirebaseWorkspace(peopleRepository: _peopleRepository))
+          ? AuthGate(
+              child: _FirebaseWorkspace(peopleRepository: _peopleRepository),
+            )
           : WorkspaceRoot(
               repository: _repository,
               planRepository: _planRepository,
               peopleRepository: _peopleRepository,
+              recipeRepository: _recipeRepository,
             ),
     );
   }
@@ -101,6 +107,7 @@ class _FirebaseWorkspaceState extends State<_FirebaseWorkspace> {
           repository: repositories.projects,
           planRepository: repositories.plans,
           peopleRepository: widget.peopleRepository,
+          recipeRepository: repositories.recipes,
         );
       },
     );

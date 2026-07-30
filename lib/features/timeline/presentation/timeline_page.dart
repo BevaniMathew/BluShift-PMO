@@ -665,6 +665,14 @@ class _TimelinePageState extends State<TimelinePage> {
     setState(() {});
   }
 
+  void _toggleFrameworkItem(String itemId, bool complete) {
+    final completed = {..._project.completedItemIds};
+    complete ? completed.add(itemId) : completed.remove(itemId);
+    _project = _project.copyWith(completedItemIds: completed.toList());
+    widget.projectRepository.saveProject(_project);
+    setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final phases = _phases;
@@ -753,7 +761,11 @@ class _TimelinePageState extends State<TimelinePage> {
                             people: widget.peopleRepository,
                           )
                         : _selectedView == 'framework'
-                        ? const FrameworkView()
+                        ? FrameworkView(
+                            selectedItemIds: _project.selectedItemIds,
+                            completedItemIds: _project.completedItemIds,
+                            onToggle: _toggleFrameworkItem,
+                          )
                         : _selectedView == 'changes'
                         ? _ChangeLogView(
                             changes: widget.repository.getScheduleChanges(

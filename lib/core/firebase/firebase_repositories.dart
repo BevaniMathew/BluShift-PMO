@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:project_planner/features/framework/data/recipe_repository.dart';
+import 'package:project_planner/features/framework/domain/project_recipe.dart';
 import 'package:project_planner/features/projects/data/in_memory_project_repository.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
@@ -13,16 +15,22 @@ import 'package:project_planner/features/timeline/domain/schedule_change.dart';
 import 'package:project_planner/features/timeline/domain/task_allocation.dart';
 
 class FirebaseRepositories {
-  FirebaseRepositories._({required this.projects, required this.plans});
+  FirebaseRepositories._({
+    required this.projects,
+    required this.plans,
+    required this.recipes,
+  });
 
   final ProjectRepository projects;
   final ProjectPlanRepository plans;
+  final RecipeRepository recipes;
 
   static Future<FirebaseRepositories> load() async {
     final firestore = FirebaseFirestore.instance;
+    final recipeCache = await _loadRecipeCache(firestore);
     final projectSnapshot = await firestore.collection('projects').get();
     if (projectSnapshot.docs.isEmpty) {
-      return _seed(firestore);
+      return _seed(firestore, recipeCache);
     }
 
     final projects = projectSnapshot.docs
@@ -70,6 +78,7 @@ class FirebaseRepositories {
     }
     return _build(
       firestore,
+      recipeCache: recipeCache,
       projects: projects,
       phases: phases,
       tasks: tasks,
@@ -79,7 +88,37 @@ class FirebaseRepositories {
     );
   }
 
-  static Future<FirebaseRepositories> _seed(FirebaseFirestore firestore) async {
+  /// Load recipes from Firestore, seeding the collection with the built-in
+  /// defaults on first run. A missing engagement type falls back to its
+  /// default inside [InMemoryRecipeRepository], so newly added types are safe.
+  static Future<InMemoryRecipeRepository> _loadRecipeCache(
+    FirebaseFirestore firestore,
+  ) async {
+    final snapshot = await firestore.collection('recipes').get();
+    if (snapshot.docs.isEmpty) {
+      final cache = InMemoryRecipeRepository.seeded();
+      final batch = firestore.batch();
+      for (final recipe in cache.getAll()) {
+        batch.set(
+          firestore.collection('recipes').doc(recipe.engagementType.name),
+          _recipeToMap(recipe),
+        );
+      }
+      await batch.commit();
+      return cache;
+    }
+    final recipes = <EngagementType, ProjectRecipe>{};
+    for (final doc in snapshot.docs) {
+      final recipe = _recipeFromMap(doc.id, doc.data());
+      if (recipe != null) recipes[recipe.engagementType] = recipe;
+    }
+    return InMemoryRecipeRepository(recipes);
+  }
+
+  static Future<FirebaseRepositories> _seed(
+    FirebaseFirestore firestore,
+    InMemoryRecipeRepository recipeCache,
+  ) async {
     final projectSeed = InMemoryProjectRepository.seeded();
     final planSeed = InMemoryProjectPlanRepository.seeded();
     final projects = projectSeed.getProjects();
@@ -97,6 +136,7 @@ class FirebaseRepositories {
     }
     final repositories = _build(
       firestore,
+      recipeCache: recipeCache,
       projects: projects,
       phases: phases,
       tasks: tasks,
@@ -111,6 +151,7 @@ class FirebaseRepositories {
 
   static FirebaseRepositories _build(
     FirebaseFirestore firestore, {
+    required InMemoryRecipeRepository recipeCache,
     required List<Project> projects,
     required List<Phase> phases,
     required List<PlanTask> tasks,
@@ -134,6 +175,7 @@ class FirebaseRepositories {
           events: events,
         ),
       ),
+      recipes: _FirestoreRecipeRepository(firestore, recipeCache),
     );
   }
 }
@@ -163,6 +205,38 @@ class _FirestoreProjectRepository implements ProjectRepository {
       .collection('projects')
       .doc(project.id)
       .set(_projectToMap(project));
+}
+
+class _FirestoreRecipeRepository implements RecipeRepository {
+  _FirestoreRecipeRepository(this._firestore, this._cache);
+
+  final FirebaseFirestore _firestore;
+  final InMemoryRecipeRepository _cache;
+
+  @override
+  ProjectRecipe getRecipe(EngagementType type) => _cache.getRecipe(type);
+
+  @override
+  List<ProjectRecipe> getAll() => _cache.getAll();
+
+  @override
+  ProjectRecipe saveRecipe(ProjectRecipe recipe) {
+    final saved = _cache.saveRecipe(recipe);
+    unawaited(_save(saved));
+    return saved;
+  }
+
+  @override
+  ProjectRecipe resetRecipe(EngagementType type) {
+    final saved = _cache.resetRecipe(type);
+    unawaited(_save(saved));
+    return saved;
+  }
+
+  Future<void> _save(ProjectRecipe recipe) => _firestore
+      .collection('recipes')
+      .doc(recipe.engagementType.name)
+      .set(_recipeToMap(recipe));
 }
 
 class _FirestorePlanRepository implements ProjectPlanRepository {
@@ -387,6 +461,40 @@ class _FirestorePlanRepository implements ProjectPlanRepository {
   }
 }
 
+Map<String, dynamic> _recipeToMap(ProjectRecipe value) => {
+  'enabledStageNumbers': value.enabledStageNumbers.toList()..sort(),
+  'enabledItemIds': value.enabledItemIds.toList()..sort(),
+  'sprintLengthWeeks': value.sprintLengthWeeks,
+  'sprintCount': value.sprintCount,
+  'featuresPerSprint': value.featuresPerSprint,
+};
+
+/// Returns null if the document id is not a known engagement type (e.g. a type
+/// removed from the app) so the loader can skip it and fall back to defaults.
+ProjectRecipe? _recipeFromMap(String id, Map<String, dynamic> map) {
+  EngagementType? type;
+  for (final value in EngagementType.values) {
+    if (value.name == id) {
+      type = value;
+      break;
+    }
+  }
+  if (type == null) return null;
+  return ProjectRecipe(
+    engagementType: type,
+    enabledStageNumbers: {
+      for (final e in map['enabledStageNumbers'] as List? ?? const [])
+        (e as num).toInt(),
+    },
+    enabledItemIds: {
+      for (final e in map['enabledItemIds'] as List? ?? const []) e as String,
+    },
+    sprintLengthWeeks: (map['sprintLengthWeeks'] as num?)?.toInt() ?? 2,
+    sprintCount: (map['sprintCount'] as num?)?.toInt() ?? 3,
+    featuresPerSprint: (map['featuresPerSprint'] as num?)?.toInt() ?? 4,
+  );
+}
+
 Map<String, dynamic> _projectToMap(Project value) => {
   'name': value.name,
   'startDate': Timestamp.fromDate(value.startDate),
@@ -425,6 +533,8 @@ Map<String, dynamic> _projectToMap(Project value) => {
       .toList(),
   'parentProjectId': value.parentProjectId,
   'selectedStageNumbers': value.selectedStageNumbers,
+  'selectedItemIds': value.selectedItemIds,
+  'completedItemIds': value.completedItemIds,
   'sprintLengthWeeks': value.sprintLengthWeeks,
   'sprintCount': value.sprintCount,
   'featuresPerSprint': value.featuresPerSprint,
@@ -479,6 +589,12 @@ Project _projectFromMap(String id, Map<String, dynamic> map) => Project(
     (map['selectedStageNumbers'] as List? ?? const []).map(
       (e) => (e as num).toInt(),
     ),
+  ),
+  selectedItemIds: List<String>.from(
+    map['selectedItemIds'] as List? ?? const [],
+  ),
+  completedItemIds: List<String>.from(
+    map['completedItemIds'] as List? ?? const [],
   ),
   sprintLengthWeeks: (map['sprintLengthWeeks'] as num?)?.toInt(),
   sprintCount: (map['sprintCount'] as num?)?.toInt(),

@@ -42,16 +42,6 @@ extension EngagementTypeX on EngagementType {
     EngagementType.enhancementBucket => DeliveryModel.sprints,
     _ => DeliveryModel.staged,
   };
-
-  /// Stage numbers (1–6) pre-selected for this engagement in the staged model.
-  List<int> get defaultStages => switch (this) {
-    EngagementType.fullDelivery => const [1, 2, 3, 4, 5, 6],
-    EngagementType.build => const [1, 2, 3, 4, 5],
-    EngagementType.implementation => const [2, 3, 4, 5],
-    EngagementType.discovery => const [1, 2],
-    EngagementType.retainer => const [6],
-    EngagementType.startupBuild || EngagementType.enhancementBucket => const [],
-  };
 }
 
 extension ContractTypeX on ContractType {
@@ -116,6 +106,8 @@ class Project {
     // Structure
     this.parentProjectId,
     this.selectedStageNumbers = const [],
+    this.selectedItemIds = const [],
+    this.completedItemIds = const [],
     this.sprintLengthWeeks,
     this.sprintCount,
     this.featuresPerSprint,
@@ -153,6 +145,14 @@ class Project {
 
   final String? parentProjectId;
   final List<int> selectedStageNumbers;
+
+  /// Catalog item ids this project's framework tracks, seeded from the recipe
+  /// at setup and adjustable per project.
+  final List<String> selectedItemIds;
+
+  /// Which of [selectedItemIds] are marked complete on the framework tab.
+  final List<String> completedItemIds;
+
   final int? sprintLengthWeeks;
   final int? sprintCount;
   final int? featuresPerSprint;
@@ -181,6 +181,8 @@ class Project {
     double? baselineCost,
     double? baselineMargin,
     List<MarginSnapshot>? marginTrend,
+    List<String>? selectedItemIds,
+    List<String>? completedItemIds,
   }) {
     return Project(
       id: id,
@@ -211,6 +213,8 @@ class Project {
       stakeholders: stakeholders,
       parentProjectId: parentProjectId,
       selectedStageNumbers: selectedStageNumbers,
+      selectedItemIds: selectedItemIds ?? this.selectedItemIds,
+      completedItemIds: completedItemIds ?? this.completedItemIds,
       sprintLengthWeeks: sprintLengthWeeks,
       sprintCount: sprintCount,
       featuresPerSprint: featuresPerSprint,

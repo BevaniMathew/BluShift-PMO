@@ -1,3 +1,4 @@
+import 'package:project_planner/features/framework/domain/project_recipe.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
 
@@ -6,7 +7,7 @@ class InMemoryProjectRepository implements ProjectRepository {
     : _projects = projects ?? <Project>[];
 
   factory InMemoryProjectRepository.seeded() {
-    return InMemoryProjectRepository([
+    final seeds = <Project>[
       Project(
         id: 'website-relaunch',
         name: 'Website Relaunch',
@@ -135,6 +136,17 @@ class InMemoryProjectRepository implements ProjectRepository {
         sprintCount: 2,
         featuresPerSprint: 3,
       ),
+    ];
+    return InMemoryProjectRepository([
+      for (final project in seeds)
+        project.selectedItemIds.isEmpty
+            ? project.copyWith(
+                selectedItemIds:
+                    defaultRecipeFor(project.engagementType)
+                        .enabledItemIds
+                        .toList(),
+              )
+            : project,
     ]);
   }
 

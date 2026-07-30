@@ -3,6 +3,8 @@ import 'package:project_planner/core/format.dart';
 import 'package:project_planner/core/shell/app_sidebar.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
 import 'package:project_planner/features/dashboard/dashboard_view.dart';
+import 'package:project_planner/features/framework/data/recipe_repository.dart';
+import 'package:project_planner/features/framework/presentation/admin_recipes_view.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/people/people_view.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
@@ -17,6 +19,7 @@ class ProjectsPage extends StatefulWidget {
     required this.repository,
     required this.planRepository,
     required this.peopleRepository,
+    required this.recipeRepository,
     required this.currentPerson,
     required this.onSwitchPerson,
   });
@@ -24,6 +27,7 @@ class ProjectsPage extends StatefulWidget {
   final ProjectRepository repository;
   final ProjectPlanRepository planRepository;
   final PeopleRepository peopleRepository;
+  final RecipeRepository recipeRepository;
   final Person currentPerson;
   final ValueChanged<String> onSwitchPerson;
 
@@ -42,6 +46,7 @@ class _ProjectsPageState extends State<ProjectsPage> {
           repository: widget.repository,
           planRepository: widget.planRepository,
           peopleRepository: widget.peopleRepository,
+          recipeRepository: widget.recipeRepository,
         ),
       ),
     );
@@ -122,6 +127,11 @@ class _ProjectsPageState extends State<ProjectsPage> {
                 label: 'People',
                 icon: Icons.groups_outlined,
               ),
+              SidebarItem(
+                id: 'admin',
+                label: 'Project recipes',
+                icon: Icons.tune,
+              ),
             ],
             selectedId: _section,
             onSelect: (id) => setState(() => _section = id),
@@ -154,6 +164,8 @@ class _ProjectsPageState extends State<ProjectsPage> {
           peopleRepository: widget.peopleRepository,
           canEdit: widget.currentPerson.isAdmin,
         );
+      case 'admin':
+        return AdminRecipesView(recipeRepository: widget.recipeRepository);
       case 'projects':
         return _projectsList();
       default:
