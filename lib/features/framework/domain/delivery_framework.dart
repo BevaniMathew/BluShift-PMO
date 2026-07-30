@@ -14,7 +14,87 @@ class DeliveryStage {
   final List<String> internalGate;
   final List<String> clientGate;
   final String gateSummary;
+
+  /// Every assurance item in this stage, as flat catalog entries with stable
+  /// ids. Order: deliverables, then internal gate, then client gate.
+  List<CatalogItem> get items => [
+    for (var i = 0; i < deliverables.length; i++)
+      CatalogItem(
+        id: 's$number.d.$i',
+        stageNumber: number,
+        kind: GateKind.deliverable,
+        label: deliverables[i],
+      ),
+    for (var i = 0; i < internalGate.length; i++)
+      CatalogItem(
+        id: 's$number.i.$i',
+        stageNumber: number,
+        kind: GateKind.internalGate,
+        label: internalGate[i],
+      ),
+    for (var i = 0; i < clientGate.length; i++)
+      CatalogItem(
+        id: 's$number.c.$i',
+        stageNumber: number,
+        kind: GateKind.clientGate,
+        label: clientGate[i],
+      ),
+  ];
 }
+
+/// The three kinds of assurance item a stage carries.
+enum GateKind { deliverable, internalGate, clientGate }
+
+extension GateKindX on GateKind {
+  String get label => switch (this) {
+    GateKind.deliverable => 'Deliverable',
+    GateKind.internalGate => 'Internal gate · BluShift',
+    GateKind.clientGate => 'Client gate',
+  };
+}
+
+/// A single, addressable assurance item in the framework catalog. Its [id] is
+/// stable (`s{stage}.{d|i|c}.{index}`) so recipes and projects can reference it.
+class CatalogItem {
+  const CatalogItem({
+    required this.id,
+    required this.stageNumber,
+    required this.kind,
+    required this.label,
+  });
+
+  final String id;
+  final int stageNumber;
+  final GateKind kind;
+  final String label;
+}
+
+/// Flat catalog of every assurance item across all six stages — the editable
+/// superset that recipes curate down.
+final List<CatalogItem> frameworkCatalog = [
+  for (final stage in deliveryFramework) ...stage.items,
+];
+
+/// All catalog item ids — the "full delivery" selection.
+Set<String> get allFrameworkItemIds => {
+  for (final item in frameworkCatalog) item.id,
+};
+
+/// Item ids belonging to the given stage numbers.
+Set<String> itemIdsForStages(Iterable<int> stageNumbers) => {
+  for (final item in frameworkCatalog)
+    if (stageNumbers.contains(item.stageNumber)) item.id,
+};
+
+CatalogItem? catalogItemById(String id) {
+  for (final item in frameworkCatalog) {
+    if (item.id == id) return item;
+  }
+  return null;
+}
+
+DeliveryStage stageByNumber(int number) =>
+    deliveryFramework[number - 1];
 
 const deliveryFramework = [
   DeliveryStage(

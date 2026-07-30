@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:project_planner/features/developer/developer_home_page.dart';
+import 'package:project_planner/features/framework/data/recipe_repository.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
 import 'package:project_planner/features/projects/presentation/projects_page.dart';
@@ -14,11 +15,13 @@ class WorkspaceRoot extends StatefulWidget {
     required this.repository,
     required this.planRepository,
     required this.peopleRepository,
+    required this.recipeRepository,
   });
 
   final ProjectRepository repository;
   final ProjectPlanRepository planRepository;
   final PeopleRepository peopleRepository;
+  final RecipeRepository recipeRepository;
 
   @override
   State<WorkspaceRoot> createState() => _WorkspaceRootState();
@@ -51,6 +54,7 @@ class _WorkspaceRootState extends State<WorkspaceRoot> {
         repository: widget.repository,
         planRepository: widget.planRepository,
         peopleRepository: widget.peopleRepository,
+        recipeRepository: widget.recipeRepository,
         currentPerson: person,
         onSwitchPerson: _switch,
       );

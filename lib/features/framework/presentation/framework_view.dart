@@ -1,105 +1,104 @@
 import 'package:flutter/material.dart';
+import 'package:project_planner/core/theme/app_theme.dart';
 import 'package:project_planner/features/framework/domain/delivery_framework.dart';
 
-class FrameworkView extends StatefulWidget {
-  const FrameworkView({super.key});
+/// Per-project delivery framework. Shows only the assurance items the project
+/// tracks (seeded from its recipe at setup), grouped by stage. Completion state
+/// is persisted on the project via [onToggle].
+class FrameworkView extends StatelessWidget {
+  const FrameworkView({
+    super.key,
+    required this.selectedItemIds,
+    required this.completedItemIds,
+    required this.onToggle,
+  });
 
-  @override
-  State<FrameworkView> createState() => _FrameworkViewState();
-}
-
-class _FrameworkViewState extends State<FrameworkView> {
-  final Set<String> _completed = {'1-d-0', '1-d-1', '1-d-3', '1-i-0', '1-c-0'};
+  final List<String> selectedItemIds;
+  final List<String> completedItemIds;
+  final void Function(String itemId, bool complete) onToggle;
 
   @override
   Widget build(BuildContext context) {
-    final total = deliveryFramework.fold<int>(
-      0,
-      (sum, stage) =>
-          sum +
-          stage.deliverables.length +
-          stage.internalGate.length +
-          stage.clientGate.length,
-    );
+    final selected = selectedItemIds.toSet();
+    final completed = completedItemIds.toSet();
+
+    // Stages that carry at least one selected item, in catalog order.
+    final stages = [
+      for (final stage in deliveryFramework)
+        if (stage.items.any((i) => selected.contains(i.id))) stage,
+    ];
+
+    final total = selected.length;
+    final done = completed.where(selected.contains).length;
+
+    if (stages.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(40),
+          child: Text(
+            'No framework items are configured for this project.\n'
+            'Set them up in Admin → Project recipes, or add them at project setup.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 16,
-          runSpacing: 12,
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Delivery framework',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                const SizedBox(height: 4),
-                Text('${_completed.length} of $total assurance items complete'),
-              ],
-            ),
-            OutlinedButton.icon(
-              onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Template library will be connected next.'),
-                ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Delivery framework',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text('$done of $total assurance items complete'),
+                ],
               ),
-              icon: const Icon(Icons.description_outlined),
-              label: const Text('Browse templates'),
             ),
+            _ProgressPill(done: done, total: total),
           ],
         ),
         const SizedBox(height: 16),
         Expanded(
           child: ListView.separated(
-            itemCount: deliveryFramework.length,
+            itemCount: stages.length,
             separatorBuilder: (_, _) => const SizedBox(height: 12),
             itemBuilder: (context, index) {
-              final stage = deliveryFramework[index];
-              final stageKeys = [
-                for (var i = 0; i < stage.deliverables.length; i++)
-                  '${stage.number}-d-$i',
-                for (var i = 0; i < stage.internalGate.length; i++)
-                  '${stage.number}-i-$i',
-                for (var i = 0; i < stage.clientGate.length; i++)
-                  '${stage.number}-c-$i',
-              ];
-              final complete = stageKeys.where(_completed.contains).length;
+              final stage = stages[index];
+              final stageItems = stage.items
+                  .where((i) => selected.contains(i.id))
+                  .toList();
+              final complete = stageItems
+                  .where((i) => completed.contains(i.id))
+                  .length;
               return Card(
                 child: ExpansionTile(
                   initiallyExpanded: index == 0,
                   leading: CircleAvatar(child: Text('${stage.number}')),
                   title: Text(stage.name),
                   subtitle: Text(
-                    '$complete of ${stageKeys.length} complete · '
+                    '$complete of ${stageItems.length} complete · '
                     'Gate ${stage.number}: ${stage.gateSummary}',
                   ),
                   childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
                   children: [
-                    _ChecklistSection(
-                      title: 'Required deliverables',
-                      items: stage.deliverables,
-                      keyFor: (i) => '${stage.number}-d-$i',
-                      completed: _completed,
-                      onChanged: _toggle,
-                    ),
-                    _ChecklistSection(
-                      title: 'Internal gate · BluShift',
-                      items: stage.internalGate,
-                      keyFor: (i) => '${stage.number}-i-$i',
-                      completed: _completed,
-                      onChanged: _toggle,
-                    ),
-                    _ChecklistSection(
-                      title: 'Client gate',
-                      items: stage.clientGate,
-                      keyFor: (i) => '${stage.number}-c-$i',
-                      completed: _completed,
-                      onChanged: _toggle,
-                    ),
+                    for (final kind in GateKind.values)
+                      _ChecklistSection(
+                        title: kind.label,
+                        items: stageItems
+                            .where((i) => i.kind == kind)
+                            .toList(),
+                        completed: completed,
+                        onToggle: onToggle,
+                      ),
                   ],
                 ),
               );
@@ -109,11 +108,32 @@ class _FrameworkViewState extends State<FrameworkView> {
       ],
     );
   }
+}
 
-  void _toggle(String key, bool value) {
-    setState(() {
-      value ? _completed.add(key) : _completed.remove(key);
-    });
+class _ProgressPill extends StatelessWidget {
+  const _ProgressPill({required this.done, required this.total});
+
+  final int done;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = total == 0 ? 0 : (done * 100 / total).round();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: BluShift.lightBlue,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        '$pct%',
+        style: BluShift.mono.copyWith(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          color: BluShift.blueDark,
+        ),
+      ),
+    );
   }
 }
 
@@ -121,19 +141,18 @@ class _ChecklistSection extends StatelessWidget {
   const _ChecklistSection({
     required this.title,
     required this.items,
-    required this.keyFor,
     required this.completed,
-    required this.onChanged,
+    required this.onToggle,
   });
 
   final String title;
-  final List<String> items;
-  final String Function(int index) keyFor;
+  final List<CatalogItem> items;
   final Set<String> completed;
-  final void Function(String key, bool value) onChanged;
+  final void Function(String itemId, bool complete) onToggle;
 
   @override
   Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: Column(
@@ -141,17 +160,17 @@ class _ChecklistSection extends StatelessWidget {
         children: [
           Text(title, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
-          for (var index = 0; index < items.length; index++)
+          for (final item in items)
             CheckboxListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
-              value: completed.contains(keyFor(index)),
-              title: Text(items[index]),
-              secondary: index < 2
+              value: completed.contains(item.id),
+              title: Text(item.label),
+              secondary: item.kind == GateKind.deliverable
                   ? const Icon(Icons.attach_file, size: 18)
                   : null,
-              onChanged: (value) => onChanged(keyFor(index), value ?? false),
+              onChanged: (value) => onToggle(item.id, value ?? false),
             ),
         ],
       ),

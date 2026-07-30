@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:project_planner/core/format.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
+import 'package:project_planner/features/framework/data/recipe_repository.dart';
 import 'package:project_planner/features/framework/domain/delivery_framework.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
@@ -17,11 +18,13 @@ class ProjectSetupPage extends StatefulWidget {
     required this.repository,
     required this.planRepository,
     required this.peopleRepository,
+    required this.recipeRepository,
   });
 
   final ProjectRepository repository;
   final ProjectPlanRepository planRepository;
   final PeopleRepository peopleRepository;
+  final RecipeRepository recipeRepository;
 
   @override
   State<ProjectSetupPage> createState() => _ProjectSetupPageState();
@@ -60,6 +63,7 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
 
   // Step 5 — Framework / Sprints
   final Set<int> _stages = {};
+  final Set<String> _items = {};
   int _sprintLengthWeeks = 2;
   int _sprintCount = 3;
   int _featuresPerSprint = 4;
@@ -76,7 +80,21 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
   @override
   void initState() {
     super.initState();
-    _stages.addAll(_engagement.defaultStages);
+    _applyRecipe(_engagement);
+  }
+
+  /// Load the admin-managed recipe for [type] into the wizard's working state.
+  void _applyRecipe(EngagementType type) {
+    final recipe = widget.recipeRepository.getRecipe(type);
+    _stages
+      ..clear()
+      ..addAll(recipe.enabledStageNumbers);
+    _items
+      ..clear()
+      ..addAll(recipe.enabledItemIds);
+    _sprintLengthWeeks = recipe.sprintLengthWeeks;
+    _sprintCount = recipe.sprintCount;
+    _featuresPerSprint = recipe.featuresPerSprint;
   }
 
   @override
@@ -116,10 +134,21 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
   void _onEngagementChanged(EngagementType value) {
     setState(() {
       _engagement = value;
-      _stages
-        ..clear()
-        ..addAll(value.defaultStages);
+      _applyRecipe(value);
       if (value != EngagementType.enhancementBucket) _parentProjectId = null;
+    });
+  }
+
+  void _toggleStage(int number, bool on) {
+    setState(() {
+      final stageItems = itemIdsForStages({number});
+      if (on) {
+        _stages.add(number);
+        _items.addAll(stageItems);
+      } else {
+        _stages.remove(number);
+        _items.removeAll(stageItems);
+      }
     });
   }
 
@@ -195,6 +224,16 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
     if (step <= _step) setState(() => _step = step);
   }
 
+  /// Selected item ids in stable catalog order. For staged projects, restricted
+  /// to items whose stage is selected.
+  List<String> _orderedSelectedItems() => [
+    for (final item in frameworkCatalog)
+      if (_items.contains(item.id) &&
+          (_model == DeliveryModel.sprints ||
+              _stages.contains(item.stageNumber)))
+        item.id,
+  ];
+
   List<(String, DateTime, DateTime)> _sprintWindows() {
     final windows = <(String, DateTime, DateTime)>[];
     var start = _calendar.normalize(_startDate);
@@ -245,6 +284,7 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
       selectedStageNumbers: _model == DeliveryModel.staged
           ? (_stages.toList()..sort())
           : const [],
+      selectedItemIds: _orderedSelectedItems(),
       sprintLengthWeeks: _model == DeliveryModel.sprints
           ? _sprintLengthWeeks
           : null,
@@ -737,22 +777,20 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const _InfoNote(
+          icon: Icons.tune,
+          text: 'Pre-filled from the recipe for this engagement type. '
+              'Adjust stages or individual items for this project.',
+        ),
+        const SizedBox(height: 12),
         for (final stage in deliveryFramework)
-          Card(
-            margin: const EdgeInsets.only(bottom: 10),
-            child: CheckboxListTile(
-              value: _stages.contains(stage.number),
-              onChanged: (v) => setState(
-                () => (v ?? false)
-                    ? _stages.add(stage.number)
-                    : _stages.remove(stage.number),
-              ),
-              title: Text(
-                '${stage.number}. ${stage.name}',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text('Gate: ${stage.gateSummary}'),
-              controlAffinity: ListTileControlAffinity.leading,
+          _StageOverrideCard(
+            stage: stage,
+            stageOn: _stages.contains(stage.number),
+            items: _items,
+            onToggleStage: (on) => _toggleStage(stage.number, on),
+            onToggleItem: (id, on) => setState(
+              () => on ? _items.add(id) : _items.remove(id),
             ),
           ),
       ],
@@ -842,6 +880,25 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
             ),
           ),
         ),
+        const SizedBox(height: 20),
+        Text('ASSURANCE CHECKLIST', style: BluShift.sectionLabel),
+        const SizedBox(height: 4),
+        Text(
+          'Tracked across the sprints. Pre-filled from the recipe — adjust as needed.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 10),
+        for (final stage in deliveryFramework)
+          _StageOverrideCard(
+            stage: stage,
+            stageOn: true,
+            stageSelectable: false,
+            items: _items,
+            onToggleStage: (_) {},
+            onToggleItem: (id, on) => setState(
+              () => on ? _items.add(id) : _items.remove(id),
+            ),
+          ),
       ],
     );
   }
@@ -901,9 +958,123 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
                 ].join(' · '),
               ),
             _ReviewRow(label: 'Structure', value: structureLabel),
+            _ReviewRow(
+              label: 'Assurance',
+              value:
+                  '${_orderedSelectedItems().length} framework item${_orderedSelectedItems().length == 1 ? '' : 's'} tracked',
+            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// A stage block for the setup wizard: an optional stage on/off checkbox plus
+/// per-item toggles. Shared shape with the admin editor.
+class _StageOverrideCard extends StatelessWidget {
+  const _StageOverrideCard({
+    required this.stage,
+    required this.stageOn,
+    required this.items,
+    required this.onToggleStage,
+    required this.onToggleItem,
+    this.stageSelectable = true,
+  });
+
+  final DeliveryStage stage;
+  final bool stageOn;
+  final bool stageSelectable;
+  final Set<String> items;
+  final ValueChanged<bool> onToggleStage;
+  final void Function(String id, bool on) onToggleItem;
+
+  @override
+  Widget build(BuildContext context) {
+    final stageItems = stage.items;
+    final onCount = stageItems.where((i) => items.contains(i.id)).length;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                if (stageSelectable)
+                  Checkbox(
+                    value: stageOn,
+                    onChanged: (v) => onToggleStage(v ?? false),
+                  )
+                else
+                  const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${stage.number}. ${stage.name}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                    ),
+                  ),
+                ),
+                Text(
+                  '$onCount / ${stageItems.length}',
+                  style: BluShift.mono.copyWith(
+                    fontSize: 12.5,
+                    color: BluShift.muted,
+                  ),
+                ),
+              ],
+            ),
+            if (stageOn)
+              for (final kind in GateKind.values)
+                _KindGroup(
+                  kind: kind,
+                  items: stageItems.where((i) => i.kind == kind).toList(),
+                  selected: items,
+                  onToggle: onToggleItem,
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _KindGroup extends StatelessWidget {
+  const _KindGroup({
+    required this.kind,
+    required this.items,
+    required this.selected,
+    required this.onToggle,
+  });
+
+  final GateKind kind;
+  final List<CatalogItem> items;
+  final Set<String> selected;
+  final void Function(String id, bool on) onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 8, top: 4, bottom: 2),
+          child: Text(kind.label, style: BluShift.sectionLabel),
+        ),
+        for (final item in items)
+          CheckboxListTile(
+            dense: true,
+            contentPadding: const EdgeInsets.only(left: 4),
+            controlAffinity: ListTileControlAffinity.leading,
+            value: selected.contains(item.id),
+            title: Text(item.label),
+            onChanged: (v) => onToggle(item.id, v ?? false),
+          ),
+      ],
     );
   }
 }
