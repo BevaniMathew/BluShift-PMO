@@ -146,11 +146,11 @@ class Project {
   final String? parentProjectId;
   final List<int> selectedStageNumbers;
 
-  /// Catalog item ids this project's framework tracks, seeded from the recipe
+  /// Catalog item ids this project's recipe tracks, seeded from the recipe
   /// at setup and adjustable per project.
   final List<String> selectedItemIds;
 
-  /// Which of [selectedItemIds] are marked complete on the framework tab.
+  /// Which of [selectedItemIds] are marked complete on the recipe tab.
   final List<String> completedItemIds;
 
   final int? sprintLengthWeeks;
@@ -169,6 +169,10 @@ class Project {
     final planned = plannedEndDate;
     return target != null && planned != null && planned.isAfter(target);
   }
+
+  /// The target end date is fixed once a baseline plan has been committed
+  /// (Fix Plan sets [baselineEndDate]). Before then the PM may still adjust it.
+  bool get isTargetLocked => baselineEndDate != null;
 
   Project copyWith({
     String? name,

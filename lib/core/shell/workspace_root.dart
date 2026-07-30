@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:project_planner/features/developer/developer_home_page.dart';
-import 'package:project_planner/features/framework/data/recipe_repository.dart';
+import 'package:project_planner/features/recipe/data/recipe_repository.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
 import 'package:project_planner/features/projects/presentation/projects_page.dart';

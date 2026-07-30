@@ -12,16 +12,25 @@ void _useDesktopSurface(WidgetTester tester) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
+/// Open the seeded "Website Relaunch" project from the dashboard's project
+/// board (now the bottom half of the dashboard).
+Future<void> _openWebsiteRelaunch(WidgetTester tester) async {
+  final project = find.text('Website Relaunch').first;
+  await tester.ensureVisible(project);
+  await tester.pumpAndSettle();
+  await tester.tap(project);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('creates a guided project workspace', (tester) async {
     _useDesktopSurface(tester);
     await tester.pumpWidget(const ProjectPlannerApp());
 
-    // PM lands on the Dashboard; go to Projects to create.
+    // PM lands on the Dashboard; the Action Items tab hosts project creation.
     expect(find.text('Dashboard'), findsWidgets);
-    await tester.tap(find.text('Projects'));
+    await tester.tap(find.text('Action Items'));
     await tester.pumpAndSettle();
-    expect(find.text('Website Relaunch'), findsWidgets);
 
     await tester.tap(find.byKey(const Key('create-project-button')));
     await tester.pumpAndSettle();
@@ -46,19 +55,11 @@ void main() {
     await tester.tap(find.byKey(const Key('wizard-next-button')));
     await tester.pumpAndSettle();
 
-    // Step 4 — team: select a project manager
-    await tester.tap(find.byKey(const Key('pm-field')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Bevani').last);
-    await tester.pumpAndSettle();
+    // Step 4 — team: project manager is pre-filled with the current user.
     await tester.tap(find.byKey(const Key('wizard-next-button')));
     await tester.pumpAndSettle();
 
-    // Step 5 — framework (stages pre-selected for full delivery)
-    await tester.tap(find.byKey(const Key('wizard-next-button')));
-    await tester.pumpAndSettle();
-
-    // Step 6 — review, then create
+    // Step 5 — review, then create
     await tester.tap(find.byKey(const Key('wizard-next-button')));
     await tester.pumpAndSettle();
 
@@ -75,7 +76,6 @@ void main() {
       find.byKey(const Key('task-name-field')),
       'Requirements',
     );
-    await tester.enterText(find.byKey(const Key('task-owner-field')), 'Bevani');
     await tester.tap(find.byKey(const Key('submit-task-button')));
     await tester.pumpAndSettle();
 
@@ -97,10 +97,7 @@ void main() {
     _useDesktopSurface(tester);
     await tester.pumpWidget(const ProjectPlannerApp());
 
-    await tester.tap(find.text('Projects'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Website Relaunch'));
-    await tester.pumpAndSettle();
+    await _openWebsiteRelaunch(tester);
     await tester.tap(find.text('Timeline'));
     await tester.pumpAndSettle();
 
@@ -127,10 +124,7 @@ void main() {
   ) async {
     _useDesktopSurface(tester);
     await tester.pumpWidget(const ProjectPlannerApp());
-    await tester.tap(find.text('Projects'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Website Relaunch'));
-    await tester.pumpAndSettle();
+    await _openWebsiteRelaunch(tester);
     await tester.tap(find.text('Timeline'));
     await tester.pumpAndSettle();
 
@@ -161,10 +155,7 @@ void main() {
   ) async {
     _useDesktopSurface(tester);
     await tester.pumpWidget(const ProjectPlannerApp());
-    await tester.tap(find.text('Projects'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Website Relaunch'));
-    await tester.pumpAndSettle();
+    await _openWebsiteRelaunch(tester);
 
     await tester.tap(find.text('Allocation'));
     await tester.pumpAndSettle();
@@ -198,10 +189,7 @@ void main() {
   testWidgets('Delivery Kanban board opens from the workspace', (tester) async {
     _useDesktopSurface(tester);
     await tester.pumpWidget(const ProjectPlannerApp());
-    await tester.tap(find.text('Projects'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Website Relaunch'));
-    await tester.pumpAndSettle();
+    await _openWebsiteRelaunch(tester);
 
     // The sidebar nav item is first in the tree (a seeded phase is also
     // named "Delivery" in the Gantt).
@@ -240,11 +228,7 @@ void main() {
   testWidgets('project Commercials tab shows margin', (tester) async {
     _useDesktopSurface(tester);
     await tester.pumpWidget(const ProjectPlannerApp());
-
-    await tester.tap(find.text('Projects'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Website Relaunch'));
-    await tester.pumpAndSettle();
+    await _openWebsiteRelaunch(tester);
 
     await tester.tap(find.text('Commercials'));
     await tester.pumpAndSettle();

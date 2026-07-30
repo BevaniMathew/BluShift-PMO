@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:project_planner/core/format.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
-import 'package:project_planner/features/framework/data/recipe_repository.dart';
-import 'package:project_planner/features/framework/domain/delivery_framework.dart';
+import 'package:project_planner/features/recipe/data/recipe_repository.dart';
+import 'package:project_planner/features/recipe/domain/delivery_recipe.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
@@ -19,12 +19,16 @@ class ProjectSetupPage extends StatefulWidget {
     required this.planRepository,
     required this.peopleRepository,
     required this.recipeRepository,
+    required this.currentUserName,
   });
 
   final ProjectRepository repository;
   final ProjectPlanRepository planRepository;
   final PeopleRepository peopleRepository;
   final RecipeRepository recipeRepository;
+
+  /// The logged-in user; the project manager field is pre-filled with this.
+  final String currentUserName;
 
   @override
   State<ProjectSetupPage> createState() => _ProjectSetupPageState();
@@ -54,18 +58,15 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
   final _budgetedHours = TextEditingController();
   final _sow = TextEditingController();
 
-  // Step 4 — Team & governance
+  // Step 4 — Team
   String? _projectManager;
-  String? _sponsor;
   final Set<String> _team = {};
-  final List<_StakeholderDraft> _stakeholders = [];
-  final _newPerson = TextEditingController();
 
-  // Step 5 — Framework / Sprints
+  // Recipe (auto-applied from the admin config; no wizard UI). Seeds the
+  // project's tracked items and, for sprint engagements, sprint defaults.
   final Set<int> _stages = {};
   final Set<String> _items = {};
   int _sprintLengthWeeks = 2;
-  int _sprintCount = 3;
   int _featuresPerSprint = 4;
 
   DeliveryModel get _model => _engagement.deliveryModel;
@@ -81,6 +82,8 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
   void initState() {
     super.initState();
     _applyRecipe(_engagement);
+    // Pre-fill the project manager with the current user.
+    _projectManager = widget.currentUserName;
   }
 
   /// Load the admin-managed recipe for [type] into the wizard's working state.
@@ -93,7 +96,6 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
       ..clear()
       ..addAll(recipe.enabledItemIds);
     _sprintLengthWeeks = recipe.sprintLengthWeeks;
-    _sprintCount = recipe.sprintCount;
     _featuresPerSprint = recipe.featuresPerSprint;
   }
 
@@ -106,16 +108,14 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
     _budget.dispose();
     _budgetedHours.dispose();
     _sow.dispose();
-    _newPerson.dispose();
     super.dispose();
   }
 
-  List<String> get _stepLabels => [
+  List<String> get _stepLabels => const [
     'Project',
     'Schedule',
     'Commercial',
     'Team',
-    _model == DeliveryModel.sprints ? 'Sprints' : 'Framework',
     'Review',
   ];
 
@@ -123,11 +123,7 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
     0 => ('Project & client', 'Who is this for and what kind of engagement?'),
     1 => ('Schedule', 'When does delivery run?'),
     2 => ('Commercial', 'Optional — contract and sale price drive margin.'),
-    3 => ('Team & governance', 'Who is accountable and who delivers?'),
-    4 =>
-      _model == DeliveryModel.sprints
-          ? ('Sprints', 'Cost the sprints and the features they carry.')
-          : ('Delivery framework', 'Choose the stages this engagement runs.'),
+    3 => ('Team', 'Who manages this and who delivers it?'),
     _ => ('Review & create', 'Confirm the setup, then create the workspace.'),
   };
 
@@ -136,19 +132,6 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
       _engagement = value;
       _applyRecipe(value);
       if (value != EngagementType.enhancementBucket) _parentProjectId = null;
-    });
-  }
-
-  void _toggleStage(int number, bool on) {
-    setState(() {
-      final stageItems = itemIdsForStages({number});
-      if (on) {
-        _stages.add(number);
-        _items.addAll(stageItems);
-      } else {
-        _stages.remove(number);
-        _items.removeAll(stageItems);
-      }
     });
   }
 
@@ -181,13 +164,6 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
         return [
           if (_projectManager == null || _projectManager!.isEmpty)
             'Select a project manager',
-        ];
-      case 4:
-        return [
-          if (_model == DeliveryModel.staged && _stages.isEmpty)
-            'Select at least one stage',
-          if (_model == DeliveryModel.sprints && _sprintCount < 1)
-            'Add at least one sprint',
         ];
       default:
         return const [];
@@ -227,19 +203,22 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
   /// Selected item ids in stable catalog order. For staged projects, restricted
   /// to items whose stage is selected.
   List<String> _orderedSelectedItems() => [
-    for (final item in frameworkCatalog)
+    for (final item in recipeCatalog)
       if (_items.contains(item.id) &&
           (_model == DeliveryModel.sprints ||
               _stages.contains(item.stageNumber)))
         item.id,
   ];
 
-  List<(String, DateTime, DateTime)> _sprintWindows() {
+  /// Back-to-back working-day sprint windows seeded at creation. Startup and
+  /// enhancement projects get three sprints; the PM tunes lengths, dates, and
+  /// add/remove sprints in the baseline planning stage.
+  List<(String, DateTime, DateTime)> _sprintWindows({int count = 3}) {
     final windows = <(String, DateTime, DateTime)>[];
     var start = _calendar.normalize(_startDate);
     if (!_calendar.isWorkingDay(start)) start = _calendar.nextWorkingDay(start);
     final durationDays = _sprintLengthWeeks * 5;
-    for (var i = 1; i <= _sprintCount; i++) {
+    for (var i = 1; i <= count; i++) {
       final end = _calendar.endDate(start: start, durationDays: durationDays);
       windows.add(('Sprint $i', start, end));
       start = _calendar.nextWorkingDay(end);
@@ -253,11 +232,6 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
     final hours = double.tryParse(
       _budgetedHours.text.replaceAll(RegExp(r'[,\s]'), ''),
     );
-    final stakeholders = [
-      for (final s in _stakeholders)
-        if (s.name.text.trim().isNotEmpty)
-          Stakeholder(name: s.name.text.trim(), role: s.role.text.trim()),
-    ];
 
     final project = Project(
       id: id,
@@ -277,9 +251,7 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
       budgetedHours: hours,
       sowReference: _sow.text.trim().isEmpty ? null : _sow.text.trim(),
       projectManager: _projectManager,
-      sponsor: _sponsor,
       team: _team.toList(),
-      stakeholders: stakeholders,
       parentProjectId: _parentProjectId,
       selectedStageNumbers: _model == DeliveryModel.staged
           ? (_stages.toList()..sort())
@@ -288,7 +260,7 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
       sprintLengthWeeks: _model == DeliveryModel.sprints
           ? _sprintLengthWeeks
           : null,
-      sprintCount: _model == DeliveryModel.sprints ? _sprintCount : null,
+      sprintCount: _model == DeliveryModel.sprints ? 3 : null,
       featuresPerSprint: _model == DeliveryModel.sprints
           ? _featuresPerSprint
           : null,
@@ -296,15 +268,17 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
     widget.repository.saveProject(project);
 
     if (_model == DeliveryModel.staged) {
+      // Stages come straight from the admin recipe for this engagement type.
       for (final number in _stages.toList()..sort()) {
-        final stage = deliveryFramework[number - 1];
+        final stage = deliveryRecipe[number - 1];
         widget.planRepository.addPhase(
           projectId: id,
           name: '$number. ${stage.name}',
         );
       }
     } else {
-      for (final window in _sprintWindows()) {
+      // Startup / enhancement projects: auto-create Sprint 1, 2, 3.
+      for (final window in _sprintWindows(count: 3)) {
         widget.planRepository.addPhase(
           projectId: id,
           name: window.$1,
@@ -388,7 +362,6 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
     1 => _stepSchedule(),
     2 => _stepCommercial(),
     3 => _stepTeam(),
-    4 => _model == DeliveryModel.sprints ? _stepSprints() : _stepStages(),
     _ => _stepReview(),
   };
 
@@ -622,297 +595,56 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: _Field(
-                label: 'Project manager',
-                child: DropdownButtonFormField<String>(
-                  key: const Key('pm-field'),
-                  initialValue: _projectManager,
-                  decoration: InputDecoration(
-                    hintText: 'Accountable owner',
-                    errorText: pmError,
-                  ),
-                  items: [
-                    for (final name in names)
-                      DropdownMenuItem(value: name, child: Text(name)),
-                  ],
-                  onChanged: (v) => setState(() => _projectManager = v),
-                ),
-              ),
+        _Field(
+          label: 'Project manager',
+          child: DropdownButtonFormField<String>(
+            key: const Key('pm-field'),
+            initialValue: names.contains(_projectManager)
+                ? _projectManager
+                : null,
+            decoration: InputDecoration(
+              hintText: 'Accountable owner',
+              errorText: pmError,
+              helperText: 'Pre-filled with you — change if someone else leads.',
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: _Field(
-                label: 'Sponsor',
-                optional: true,
-                child: DropdownButtonFormField<String>(
-                  initialValue: _sponsor,
-                  decoration: const InputDecoration(hintText: 'Project sponsor'),
-                  items: [
-                    for (final name in names)
-                      DropdownMenuItem(value: name, child: Text(name)),
-                  ],
-                  onChanged: (v) => setState(() => _sponsor = v),
-                ),
-              ),
-            ),
-          ],
+            items: [
+              for (final name in names)
+                DropdownMenuItem(value: name, child: Text(name)),
+            ],
+            onChanged: (v) => setState(() => _projectManager = v),
+          ),
         ),
         _Field(
           label: 'Delivery team',
           optional: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final name in names)
-                    FilterChip(
-                      label: Text(name),
-                      selected: _team.contains(name),
-                      onSelected: (v) => setState(
-                        () => v ? _team.add(name) : _team.remove(name),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _newPerson,
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        hintText: 'Add a person by name',
-                      ),
-                      onSubmitted: (_) => _addPerson(),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  OutlinedButton(
-                    onPressed: _addPerson,
-                    child: const Text('Add'),
-                  ),
-                ],
-              ),
-            ],
+          child: _MultiSelectDropdown(
+            key: const Key('delivery-team-field'),
+            hint: 'Select organisation members',
+            options: names,
+            selected: _team,
+            onChanged: (next) => setState(() {
+              _team
+                ..clear()
+                ..addAll(next);
+            }),
           ),
         ),
-        _Field(
-          label: 'Stakeholders',
-          optional: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < _stakeholders.length; i++)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: TextField(
-                          controller: _stakeholders[i].name,
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            hintText: 'Name',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        flex: 2,
-                        child: TextField(
-                          controller: _stakeholders[i].role,
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            hintText: 'Role / org',
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Remove',
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => setState(() {
-                          _stakeholders.removeAt(i).dispose();
-                        }),
-                      ),
-                    ],
-                  ),
-                ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: () =>
-                      setState(() => _stakeholders.add(_StakeholderDraft())),
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add stakeholder'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  void _addPerson() {
-    final name = _newPerson.text.trim();
-    if (name.isEmpty) return;
-    final person = widget.peopleRepository.addPerson(name: name);
-    setState(() {
-      _team.add(person.name);
-      _newPerson.clear();
-    });
-  }
-
-  // ---- Step 5a: Stages (staged) ----------------------------------------
-
-  Widget _stepStages() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
         const _InfoNote(
-          icon: Icons.tune,
-          text: 'Pre-filled from the recipe for this engagement type. '
-              'Adjust stages or individual items for this project.',
+          icon: Icons.groups_outlined,
+          text: 'Team members and their cost/sale rates are configured by an '
+              'admin under People. Selections here feed allocation and margin.',
         ),
-        const SizedBox(height: 12),
-        for (final stage in deliveryFramework)
-          _StageOverrideCard(
-            stage: stage,
-            stageOn: _stages.contains(stage.number),
-            items: _items,
-            onToggleStage: (on) => _toggleStage(stage.number, on),
-            onToggleItem: (id, on) => setState(
-              () => on ? _items.add(id) : _items.remove(id),
-            ),
-          ),
       ],
     );
   }
 
-  // ---- Step 5b: Sprints (sprint-based) ---------------------------------
-
-  Widget _stepSprints() {
-    final windows = _sprintWindows();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: _Field(
-                label: 'Sprint length',
-                child: DropdownButtonFormField<int>(
-                  initialValue: _sprintLengthWeeks,
-                  items: const [
-                    DropdownMenuItem(value: 1, child: Text('1 week')),
-                    DropdownMenuItem(value: 2, child: Text('2 weeks')),
-                    DropdownMenuItem(value: 3, child: Text('3 weeks')),
-                    DropdownMenuItem(value: 4, child: Text('4 weeks')),
-                  ],
-                  onChanged: (v) =>
-                      setState(() => _sprintLengthWeeks = v ?? 2),
-                ),
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: _Field(
-                label: 'Number of sprints',
-                child: _Stepper(
-                  value: _sprintCount,
-                  min: 1,
-                  max: 24,
-                  onChanged: (v) => setState(() => _sprintCount = v),
-                ),
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: _Field(
-                label: 'Features / sprint',
-                child: _Stepper(
-                  value: _featuresPerSprint,
-                  min: 1,
-                  max: 20,
-                  onChanged: (v) => setState(() => _featuresPerSprint = v),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Text('SPRINT SCHEDULE', style: BluShift.sectionLabel),
-        const SizedBox(height: 8),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-            child: Column(
-              children: [
-                for (final w in windows)
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(
-                      Icons.bolt_outlined,
-                      color: BluShift.blue,
-                    ),
-                    title: Text(
-                      w.$1,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    subtitle: Text('$_featuresPerSprint features planned'),
-                    trailing: Text(
-                      '${formatDate(w.$2)} – ${formatDate(w.$3)}',
-                      style: BluShift.mono.copyWith(
-                        fontSize: 12.5,
-                        color: BluShift.ink,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 20),
-        Text('ASSURANCE CHECKLIST', style: BluShift.sectionLabel),
-        const SizedBox(height: 4),
-        Text(
-          'Tracked across the sprints. Pre-filled from the recipe — adjust as needed.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 10),
-        for (final stage in deliveryFramework)
-          _StageOverrideCard(
-            stage: stage,
-            stageOn: true,
-            stageSelectable: false,
-            items: _items,
-            onToggleStage: (_) {},
-            onToggleItem: (id, on) => setState(
-              () => on ? _items.add(id) : _items.remove(id),
-            ),
-          ),
-      ],
-    );
-  }
-
-  // ---- Step 6: Review ---------------------------------------------------
+  // ---- Step 5: Review ---------------------------------------------------
 
   Widget _stepReview() {
-    final phaseCount = _model == DeliveryModel.staged
-        ? _stages.length
-        : _sprintCount;
+    final phaseCount = _stages.length;
     final structureLabel = _model == DeliveryModel.staged
         ? '$phaseCount stage${phaseCount == 1 ? '' : 's'} seeded as phases'
-        : '$_sprintCount sprint${_sprintCount == 1 ? '' : 's'} × '
-              '$_sprintLengthWeeks week${_sprintLengthWeeks == 1 ? '' : 's'}';
+        : '3 sprints seeded — tune lengths and dates in planning';
     final parent = _staged.where((p) => p.id == _parentProjectId).toList();
     return Card(
       child: Padding(
@@ -959,9 +691,9 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
               ),
             _ReviewRow(label: 'Structure', value: structureLabel),
             _ReviewRow(
-              label: 'Assurance',
+              label: 'Recipe',
               value:
-                  '${_orderedSelectedItems().length} framework item${_orderedSelectedItems().length == 1 ? '' : 's'} tracked',
+                  '${_engagement.label} · ${_orderedSelectedItems().length} tracked item${_orderedSelectedItems().length == 1 ? '' : 's'}',
             ),
           ],
         ),
@@ -970,121 +702,101 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
   }
 }
 
-/// A stage block for the setup wizard: an optional stage on/off checkbox plus
-/// per-item toggles. Shared shape with the admin editor.
-class _StageOverrideCard extends StatelessWidget {
-  const _StageOverrideCard({
-    required this.stage,
-    required this.stageOn,
-    required this.items,
-    required this.onToggleStage,
-    required this.onToggleItem,
-    this.stageSelectable = true,
+/// A dropdown-style multi-select over a fixed list of [options] (organisation
+/// member names). Renders selected members as chips inside an input box and
+/// opens a checkbox menu on tap.
+class _MultiSelectDropdown extends StatelessWidget {
+  const _MultiSelectDropdown({
+    super.key,
+    required this.hint,
+    required this.options,
+    required this.selected,
+    required this.onChanged,
   });
 
-  final DeliveryStage stage;
-  final bool stageOn;
-  final bool stageSelectable;
-  final Set<String> items;
-  final ValueChanged<bool> onToggleStage;
-  final void Function(String id, bool on) onToggleItem;
+  final String hint;
+  final List<String> options;
+  final Set<String> selected;
+  final ValueChanged<Set<String>> onChanged;
 
-  @override
-  Widget build(BuildContext context) {
-    final stageItems = stage.items;
-    final onCount = stageItems.where((i) => items.contains(i.id)).length;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                if (stageSelectable)
-                  Checkbox(
-                    value: stageOn,
-                    onChanged: (v) => onToggleStage(v ?? false),
-                  )
-                else
-                  const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '${stage.number}. ${stage.name}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 15,
-                    ),
-                  ),
+  Future<void> _open(BuildContext context) async {
+    final working = {...selected};
+    final result = await showDialog<Set<String>>(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setLocal) {
+            return AlertDialog(
+              title: const Text('Delivery team'),
+              content: SizedBox(
+                width: 360,
+                child: options.isEmpty
+                    ? const Text('No organisation members configured yet.')
+                    : ListView(
+                        shrinkWrap: true,
+                        children: [
+                          for (final name in options)
+                            CheckboxListTile(
+                              dense: true,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              value: working.contains(name),
+                              title: Text(name),
+                              onChanged: (v) => setLocal(() {
+                                if (v ?? false) {
+                                  working.add(name);
+                                } else {
+                                  working.remove(name);
+                                }
+                              }),
+                            ),
+                        ],
+                      ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Cancel'),
                 ),
-                Text(
-                  '$onCount / ${stageItems.length}',
-                  style: BluShift.mono.copyWith(
-                    fontSize: 12.5,
-                    color: BluShift.muted,
-                  ),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(working),
+                  child: const Text('Done'),
                 ),
               ],
-            ),
-            if (stageOn)
-              for (final kind in GateKind.values)
-                _KindGroup(
-                  kind: kind,
-                  items: stageItems.where((i) => i.kind == kind).toList(),
-                  selected: items,
-                  onToggle: onToggleItem,
-                ),
-          ],
-        ),
-      ),
+            );
+          },
+        );
+      },
     );
+    if (result != null) onChanged(result);
   }
-}
-
-class _KindGroup extends StatelessWidget {
-  const _KindGroup({
-    required this.kind,
-    required this.items,
-    required this.selected,
-    required this.onToggle,
-  });
-
-  final GateKind kind;
-  final List<CatalogItem> items;
-  final Set<String> selected;
-  final void Function(String id, bool on) onToggle;
 
   @override
   Widget build(BuildContext context) {
-    if (items.isEmpty) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 8, top: 4, bottom: 2),
-          child: Text(kind.label, style: BluShift.sectionLabel),
+    final chosen = options.where(selected.contains).toList();
+    return InkWell(
+      onTap: () => _open(context),
+      borderRadius: BorderRadius.circular(8),
+      child: InputDecorator(
+        decoration: const InputDecoration(
+          suffixIcon: Icon(Icons.arrow_drop_down),
         ),
-        for (final item in items)
-          CheckboxListTile(
-            dense: true,
-            contentPadding: const EdgeInsets.only(left: 4),
-            controlAffinity: ListTileControlAffinity.leading,
-            value: selected.contains(item.id),
-            title: Text(item.label),
-            onChanged: (v) => onToggle(item.id, v ?? false),
-          ),
-      ],
+        child: chosen.isEmpty
+            ? Text(hint, style: TextStyle(color: BluShift.faint))
+            : Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final name in chosen)
+                    Chip(
+                      label: Text(name),
+                      visualDensity: VisualDensity.compact,
+                      onDeleted: () =>
+                          onChanged({...selected}..remove(name)),
+                    ),
+                ],
+              ),
+      ),
     );
-  }
-}
-
-class _StakeholderDraft {
-  final TextEditingController name = TextEditingController();
-  final TextEditingController role = TextEditingController();
-  void dispose() {
-    name.dispose();
-    role.dispose();
   }
 }
 
@@ -1388,78 +1100,6 @@ class _InfoNote extends StatelessWidget {
             child: Text(text, style: Theme.of(context).textTheme.bodySmall),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _Stepper extends StatelessWidget {
-  const _Stepper({
-    required this.value,
-    required this.min,
-    required this.max,
-    required this.onChanged,
-  });
-
-  final int value;
-  final int min;
-  final int max;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return InputDecorator(
-      decoration: const InputDecoration(contentPadding: EdgeInsets.fromLTRB(12, 8, 8, 8)),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            '$value',
-            style: BluShift.mono.copyWith(fontSize: 16, color: BluShift.ink),
-          ),
-          Row(
-            children: [
-              _StepBtn(
-                icon: Icons.remove,
-                onTap: value > min ? () => onChanged(value - 1) : null,
-              ),
-              const SizedBox(width: 4),
-              _StepBtn(
-                icon: Icons.add,
-                onTap: value < max ? () => onChanged(value + 1) : null,
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StepBtn extends StatelessWidget {
-  const _StepBtn({required this.icon, this.onTap});
-
-  final IconData icon;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        width: 28,
-        height: 28,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: onTap == null ? BluShift.wash : BluShift.lightBlue,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Icon(
-          icon,
-          size: 16,
-          color: onTap == null ? BluShift.faint : BluShift.blueDark,
-        ),
       ),
     );
   }

@@ -1,4 +1,4 @@
-import 'package:project_planner/features/framework/domain/project_recipe.dart';
+import 'package:project_planner/features/recipe/domain/project_recipe.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
 

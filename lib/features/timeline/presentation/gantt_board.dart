@@ -21,6 +21,7 @@ class GanttBoard extends StatelessWidget {
     required this.onDragCreate,
     required this.onPhaseAction,
     required this.onTaskAction,
+    this.assigneesByTaskId = const {},
     this.targetDate,
   });
 
@@ -29,6 +30,9 @@ class GanttBoard extends StatelessWidget {
 
   final List<Phase> phases;
   final List<PlanTask> tasks;
+
+  /// Display names of the people allocated to each task, keyed by task id.
+  final Map<String, String> assigneesByTaskId;
   final ScheduleResult schedule;
   final Set<String> collapsedPhaseIds;
   final Set<String> collapsedTaskIds;
@@ -111,6 +115,9 @@ class GanttBoard extends StatelessWidget {
                             isCollapsed:
                                 row.phase != null &&
                                 collapsedPhaseIds.contains(row.phase!.id),
+                            assignees: row.task == null
+                                ? ''
+                                : assigneesByTaskId[row.task!.id] ?? '',
                             onTogglePhase: onTogglePhase,
                             onToggleTask: onToggleTask,
                             onOpenTask: onOpenTask,
@@ -196,7 +203,7 @@ class _DetailsHeader extends StatelessWidget {
           if (showDetails) ...[
             const SizedBox(
               width: 90,
-              child: Text('OWNER', style: _headerLabel),
+              child: Text('TEAM', style: _headerLabel),
             ),
             const SizedBox(
               width: 70,
@@ -214,6 +221,7 @@ class _DetailsRow extends StatelessWidget {
     required this.row,
     required this.showDetails,
     required this.isCollapsed,
+    required this.assignees,
     required this.onTogglePhase,
     required this.onToggleTask,
     required this.onOpenTask,
@@ -224,6 +232,7 @@ class _DetailsRow extends StatelessWidget {
   final _BoardRow row;
   final bool showDetails;
   final bool isCollapsed;
+  final String assignees;
   final ValueChanged<String> onTogglePhase;
   final ValueChanged<String> onToggleTask;
   final ValueChanged<PlanTask> onOpenTask;
@@ -318,16 +327,28 @@ class _DetailsRow extends StatelessWidget {
                       PopupMenuButton<String>(
                         tooltip: 'Phase actions',
                         onSelected: (action) => onPhaseAction(phase, action),
-                        itemBuilder: (context) => const [
-                          PopupMenuItem(value: 'rename', child: Text('Rename')),
-                          PopupMenuItem(value: 'up', child: Text('Move up')),
+                        itemBuilder: (context) => [
                           PopupMenuItem(
+                            value: 'rename',
+                            child: Text(
+                              phase.isTimeboxed ? 'Edit sprint' : 'Rename',
+                            ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'up',
+                            child: Text('Move up'),
+                          ),
+                          const PopupMenuItem(
                             value: 'down',
                             child: Text('Move down'),
                           ),
                           PopupMenuItem(
                             value: 'delete',
-                            child: Text('Delete empty phase'),
+                            child: Text(
+                              phase.isTimeboxed
+                                  ? 'Delete empty sprint'
+                                  : 'Delete empty phase',
+                            ),
                           ),
                         ],
                       ),
@@ -354,7 +375,7 @@ class _DetailsRow extends StatelessWidget {
             SizedBox(
               width: 90,
               child: Text(
-                task?.owner ?? '',
+                assignees,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 13.5, color: BluShift.body),
               ),

@@ -20,12 +20,17 @@ class Phase {
 
   bool get isTimeboxed => startDate != null && endDate != null;
 
-  Phase copyWith({String? name, int? sortOrder}) => Phase(
+  Phase copyWith({
+    String? name,
+    int? sortOrder,
+    DateTime? startDate,
+    DateTime? endDate,
+  }) => Phase(
     id: id,
     projectId: projectId,
     name: name ?? this.name,
     sortOrder: sortOrder ?? this.sortOrder,
-    startDate: startDate,
-    endDate: endDate,
+    startDate: startDate ?? this.startDate,
+    endDate: endDate ?? this.endDate,
   );
 }

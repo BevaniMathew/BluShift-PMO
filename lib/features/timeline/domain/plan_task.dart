@@ -24,10 +24,10 @@ class PlanTask {
     required this.projectId,
     required this.phaseId,
     required this.name,
-    required this.owner,
+    this.owner = '',
     required this.durationDays,
     required this.manualStartDate,
-    required this.percentComplete,
+    this.percentComplete = 0,
     this.parentTaskId,
     this.dependencyTaskIds = const [],
     this.isMilestone = false,
@@ -46,6 +46,10 @@ class PlanTask {
   final String projectId;
   final String phaseId;
   final String name;
+
+  /// Legacy single-owner label. Assignment is now driven by [TaskAllocation]s
+  /// (see the allocation multi-select in the task dialog); kept only so seed
+  /// data and historical records still resolve.
   final String owner;
   final int durationDays;
   final DateTime manualStartDate;

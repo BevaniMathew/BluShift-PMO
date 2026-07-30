@@ -18,6 +18,15 @@ abstract interface class ProjectPlanRepository {
 
   Phase renamePhase({required String phaseId, required String name});
 
+  /// Update a sprint phase's name and time-box. Used in the baseline planning
+  /// stage to give sprints variable lengths and custom date ranges.
+  Phase updatePhase({
+    required String phaseId,
+    required String name,
+    required DateTime startDate,
+    required DateTime endDate,
+  });
+
   void movePhase({required String phaseId, required int direction});
 
   bool deletePhase(String phaseId);

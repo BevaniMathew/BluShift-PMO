@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:project_planner/features/framework/data/recipe_repository.dart';
-import 'package:project_planner/features/framework/domain/project_recipe.dart';
+import 'package:project_planner/features/recipe/data/recipe_repository.dart';
+import 'package:project_planner/features/recipe/domain/project_recipe.dart';
 import 'package:project_planner/features/projects/data/in_memory_project_repository.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
@@ -322,6 +322,27 @@ class _FirestorePlanRepository implements ProjectPlanRepository {
   Phase renamePhase({required String phaseId, required String name}) {
     final value = _cache.renamePhase(phaseId: phaseId, name: name);
     unawaited(_syncProject(value.projectId));
+    return value;
+  }
+
+  @override
+  Phase updatePhase({
+    required String phaseId,
+    required String name,
+    required DateTime startDate,
+    required DateTime endDate,
+  }) {
+    final value = _cache.updatePhase(
+      phaseId: phaseId,
+      name: name,
+      startDate: startDate,
+      endDate: endDate,
+    );
+    unawaited(
+      _root(
+        value.projectId,
+      ).collection('phases').doc(value.id).set(_phaseToMap(value)),
+    );
     return value;
   }
 

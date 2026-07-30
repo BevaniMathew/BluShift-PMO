@@ -1,11 +1,11 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:project_planner/core/format.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
 import 'package:project_planner/features/commercials/margin.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
-import 'package:project_planner/features/timeline/domain/plan_task.dart';
 import 'package:project_planner/features/timeline/domain/project_plan_repository.dart';
 import 'package:scheduling_engine/scheduling_engine.dart';
 
@@ -24,8 +24,6 @@ class DashboardView extends StatelessWidget {
   final ProjectPlanRepository planRepository;
   final PeopleRepository peopleRepository;
   final ValueChanged<Project> onOpenProject;
-
-  static const _calendar = WorkingDayCalendar();
 
   ScheduleResult? _scheduleFor(String projectId) {
     try {
@@ -65,12 +63,10 @@ class DashboardView extends StatelessWidget {
     final active = projects
         .where((p) => p.status == ProjectStatus.active)
         .toList();
-    final today = _calendar.normalize(DateTime.now());
 
     var totalSale = 0.0;
     var totalCost = 0.0;
     final progressBars = <_ProgressBar>[];
-    final attention = <_AttentionRow>[];
 
     for (final project in projects) {
       final schedule = _scheduleFor(project.id);
@@ -84,34 +80,6 @@ class DashboardView extends StatelessWidget {
             value: project.progress.toDouble(),
           ),
         );
-      }
-      // Cross-project attention
-      final tasks = planRepository.getTasks(project.id);
-      final parentIds = tasks
-          .map((t) => t.parentTaskId)
-          .whereType<String>()
-          .toSet();
-      for (final t in tasks) {
-        if (t.awaitingDecision) {
-          attention.add(_AttentionRow(project, t.name, _Kind.pending));
-        }
-      }
-      for (final t in tasks.where(
-        (t) =>
-            !parentIds.contains(t.id) &&
-            !t.isMilestone &&
-            t.executionStatus != TaskExecutionStatus.done,
-      )) {
-        if (t.health == TaskHealth.blocked) {
-          attention.add(_AttentionRow(project, t.name, _Kind.blocked));
-        } else if (t.health == TaskHealth.atRisk) {
-          attention.add(_AttentionRow(project, t.name, _Kind.atRisk));
-        } else {
-          final end = schedule?.tasks[t.id]?.end;
-          if (end != null && end.isBefore(today)) {
-            attention.add(_AttentionRow(project, t.name, _Kind.overdue));
-          }
-        }
       }
     }
 
@@ -167,24 +135,145 @@ class DashboardView extends StatelessWidget {
             );
           },
         ),
-        const SizedBox(height: 24),
-        Text('NEEDS ATTENTION', style: BluShift.sectionLabel),
-        const SizedBox(height: 10),
-        if (attention.isEmpty)
-          const _AllClear()
-        else
-          for (final row in attention)
-            _AttentionTile(row: row, onTap: () => onOpenProject(row.project)),
-        const SizedBox(height: 20),
-        Text('ACTIVE DELIVERY', style: BluShift.sectionLabel),
-        const SizedBox(height: 10),
-        for (final project in active)
-          _ActiveTile(
-            project: project,
-            margin: _marginOf(project, _scheduleFor(project.id)),
-            onTap: () => onOpenProject(project),
-          ),
+        const SizedBox(height: 28),
+        _ProjectsBoard(projects: projects, onOpenProject: onOpenProject),
       ],
+    );
+  }
+}
+
+/// The filterable portfolio projects board that fills the bottom half of the
+/// dashboard, below the graphs.
+class _ProjectsBoard extends StatefulWidget {
+  const _ProjectsBoard({required this.projects, required this.onOpenProject});
+
+  final List<Project> projects;
+  final ValueChanged<Project> onOpenProject;
+
+  @override
+  State<_ProjectsBoard> createState() => _ProjectsBoardState();
+}
+
+class _ProjectsBoardState extends State<_ProjectsBoard> {
+  ProjectStatus? _filter;
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = widget.projects
+        .where((p) => _filter == null || p.status == _filter)
+        .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text('PROJECTS', style: BluShift.sectionLabel),
+            const Spacer(),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          children: [
+            ChoiceChip(
+              label: const Text('All'),
+              selected: _filter == null,
+              onSelected: (_) => setState(() => _filter = null),
+            ),
+            for (final status in ProjectStatus.values)
+              ChoiceChip(
+                label: Text(_statusLabel(status)),
+                selected: _filter == status,
+                onSelected: (_) => setState(() => _filter = status),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (filtered.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(child: Text('No projects in this view.')),
+          )
+        else
+          for (final project in filtered)
+            _ProjectBoardTile(
+              project: project,
+              onTap: () => widget.onOpenProject(project),
+            ),
+      ],
+    );
+  }
+}
+
+String _statusLabel(ProjectStatus status) => switch (status) {
+  ProjectStatus.planning => 'Planning',
+  ProjectStatus.active => 'Active',
+  ProjectStatus.complete => 'Complete',
+};
+
+Color _statusColor(ProjectStatus status) => switch (status) {
+  ProjectStatus.planning => BluShift.purple,
+  ProjectStatus.active => BluShift.blue,
+  ProjectStatus.complete => BluShift.green,
+};
+
+class _ProjectBoardTile extends StatelessWidget {
+  const _ProjectBoardTile({required this.project, required this.onTap});
+
+  final Project project;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _statusColor(project.status);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: ListTile(
+        onTap: onTap,
+        leading: Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Icon(
+            switch (project.status) {
+              ProjectStatus.planning => Icons.edit_calendar_outlined,
+              ProjectStatus.active => Icons.calendar_month_outlined,
+              ProjectStatus.complete => Icons.check_circle_outline,
+            },
+            color: color,
+            size: 19,
+          ),
+        ),
+        title: Text(
+          project.name,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(
+          '${project.client} · ${project.progress}% complete'
+          '${project.targetEndDate == null ? '' : ' · target ${formatDate(project.targetEndDate!)}'}',
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (project.isLate) ...[
+              const _Pill(label: 'Past target', color: BluShift.amber),
+              const SizedBox(width: 6),
+            ] else if (project.unresolvedChanges > 0) ...[
+              _Pill(
+                label: '${project.unresolvedChanges} unresolved',
+                color: BluShift.amber,
+              ),
+              const SizedBox(width: 6),
+            ],
+            _Pill(label: _statusLabel(project.status), color: color),
+            const SizedBox(width: 6),
+            const Icon(Icons.chevron_right, color: BluShift.muted),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -193,15 +282,6 @@ class _ProgressBar {
   const _ProgressBar({required this.label, required this.value});
   final String label;
   final double value;
-}
-
-enum _Kind { pending, blocked, atRisk, overdue }
-
-class _AttentionRow {
-  const _AttentionRow(this.project, this.taskName, this.kind);
-  final Project project;
-  final String taskName;
-  final _Kind kind;
 }
 
 class _StatTiles extends StatelessWidget {
@@ -525,91 +605,6 @@ class _MarginCard extends StatelessWidget {
   }
 }
 
-class _AttentionTile extends StatelessWidget {
-  const _AttentionTile({required this.row, required this.onTap});
-
-  final _AttentionRow row;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final (label, color, icon) = switch (row.kind) {
-      _Kind.pending => ('Decision', BluShift.purple, Icons.gavel_outlined),
-      _Kind.blocked => ('Blocked', BluShift.red, Icons.block),
-      _Kind.atRisk => ('At risk', BluShift.amber, Icons.error_outline),
-      _Kind.overdue => ('Overdue', BluShift.amber, Icons.schedule),
-    };
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        onTap: onTap,
-        leading: Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(9),
-          ),
-          child: Icon(icon, color: color, size: 19),
-        ),
-        title: Text(
-          row.taskName,
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        subtitle: Text(row.project.name),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _Pill(label: label, color: color),
-            const SizedBox(width: 6),
-            const Icon(Icons.chevron_right, color: BluShift.muted),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ActiveTile extends StatelessWidget {
-  const _ActiveTile({
-    required this.project,
-    required this.margin,
-    required this.onTap,
-  });
-
-  final Project project;
-  final Margin margin;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        onTap: onTap,
-        leading: Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            color: BluShift.blue.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(9),
-          ),
-          child: const Icon(Icons.rocket_launch_outlined, color: BluShift.blue, size: 19),
-        ),
-        title: Text(
-          project.name,
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        subtitle: Text(
-          '${project.client} · ${project.progress}% complete'
-          '${margin.marginPct == null ? '' : ' · ${(margin.marginPct! * 100).round()}% margin'}',
-        ),
-        trailing: const Icon(Icons.chevron_right, color: BluShift.muted),
-      ),
-    );
-  }
-}
-
 class _Pill extends StatelessWidget {
   const _Pill({required this.label, required this.color});
 
@@ -637,27 +632,3 @@ class _Pill extends StatelessWidget {
   }
 }
 
-class _AllClear extends StatelessWidget {
-  const _AllClear();
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 24),
-        child: Column(
-          children: [
-            const Icon(Icons.check_circle_outline, size: 32, color: BluShift.green),
-            const SizedBox(height: 8),
-            Text('All clear', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 4),
-            const Text(
-              'Nothing needs attention across the portfolio.',
-              style: TextStyle(color: BluShift.muted),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

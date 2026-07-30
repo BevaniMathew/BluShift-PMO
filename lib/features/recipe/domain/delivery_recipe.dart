@@ -53,7 +53,7 @@ extension GateKindX on GateKind {
   };
 }
 
-/// A single, addressable assurance item in the framework catalog. Its [id] is
+/// A single, addressable assurance item in the recipe catalog. Its [id] is
 /// stable (`s{stage}.{d|i|c}.{index}`) so recipes and projects can reference it.
 class CatalogItem {
   const CatalogItem({
@@ -71,32 +71,32 @@ class CatalogItem {
 
 /// Flat catalog of every assurance item across all six stages — the editable
 /// superset that recipes curate down.
-final List<CatalogItem> frameworkCatalog = [
-  for (final stage in deliveryFramework) ...stage.items,
+final List<CatalogItem> recipeCatalog = [
+  for (final stage in deliveryRecipe) ...stage.items,
 ];
 
 /// All catalog item ids — the "full delivery" selection.
-Set<String> get allFrameworkItemIds => {
-  for (final item in frameworkCatalog) item.id,
+Set<String> get allRecipeItemIds => {
+  for (final item in recipeCatalog) item.id,
 };
 
 /// Item ids belonging to the given stage numbers.
 Set<String> itemIdsForStages(Iterable<int> stageNumbers) => {
-  for (final item in frameworkCatalog)
+  for (final item in recipeCatalog)
     if (stageNumbers.contains(item.stageNumber)) item.id,
 };
 
 CatalogItem? catalogItemById(String id) {
-  for (final item in frameworkCatalog) {
+  for (final item in recipeCatalog) {
     if (item.id == id) return item;
   }
   return null;
 }
 
 DeliveryStage stageByNumber(int number) =>
-    deliveryFramework[number - 1];
+    deliveryRecipe[number - 1];
 
-const deliveryFramework = [
+const deliveryRecipe = [
   DeliveryStage(
     number: 1,
     name: 'Initiation & Discovery',

@@ -1,28 +1,44 @@
 import 'package:flutter/material.dart';
+import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/timeline/domain/phase.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
+import 'package:project_planner/features/timeline/domain/task_allocation.dart';
+import 'package:project_planner/features/timeline/presentation/assignees_editor.dart';
 import 'package:project_planner/features/timeline/presentation/dependency_picker.dart';
 import 'package:scheduling_engine/scheduling_engine.dart';
 
-Future<PlanTask?> showTaskDialog({
+/// The result of the task dialog: the task plus the allocations chosen for it
+/// (the allocation multi-select that replaces the old single owner field).
+class TaskDraft {
+  const TaskDraft({required this.task, required this.allocations});
+
+  final PlanTask task;
+  final List<TaskAllocation> allocations;
+}
+
+Future<TaskDraft?> showTaskDialog({
   required BuildContext context,
   required String projectId,
   required List<Phase> phases,
   required List<PlanTask> tasks,
   required ScheduleResult schedule,
+  required List<Person> people,
+  required List<TaskAllocation> allocations,
   PlanTask? task,
   String? initialPhaseId,
   DateTime? initialStart,
   DateTime? initialEnd,
   VoidCallback? onDelete,
 }) {
-  return showDialog<PlanTask>(
+  return showDialog<TaskDraft>(
     context: context,
     builder: (context) => _TaskDialog(
       projectId: projectId,
       phases: phases,
       tasks: tasks,
       schedule: schedule,
+      people: people,
+      allocations: allocations,
       task: task,
       initialPhaseId: initialPhaseId,
       initialStart: initialStart,
@@ -38,6 +54,8 @@ class _TaskDialog extends StatefulWidget {
     required this.phases,
     required this.tasks,
     required this.schedule,
+    required this.people,
+    required this.allocations,
     this.task,
     this.initialPhaseId,
     this.initialStart,
@@ -49,6 +67,8 @@ class _TaskDialog extends StatefulWidget {
   final List<Phase> phases;
   final List<PlanTask> tasks;
   final ScheduleResult schedule;
+  final List<Person> people;
+  final List<TaskAllocation> allocations;
   final PlanTask? task;
   final String? initialPhaseId;
   final DateTime? initialStart;
@@ -62,9 +82,11 @@ class _TaskDialog extends StatefulWidget {
 class _TaskDialogState extends State<_TaskDialog> {
   final _formKey = GlobalKey<FormState>();
   final _calendar = const WorkingDayCalendar();
+  static const _calculator = ScheduleCalculator();
   late final TextEditingController _nameController;
-  late final TextEditingController _ownerController;
   late final TextEditingController _progressController;
+  late final String _taskId;
+  late List<TaskAllocation> _allocations;
   late String _phaseId;
   late DateTime _startDate;
   late DateTime _plannedEndDate;
@@ -76,8 +98,9 @@ class _TaskDialogState extends State<_TaskDialog> {
   void initState() {
     super.initState();
     final task = widget.task;
+    _taskId = task?.id ?? 'task-${DateTime.now().microsecondsSinceEpoch}';
+    _allocations = [...widget.allocations];
     _nameController = TextEditingController(text: task?.name);
-    _ownerController = TextEditingController(text: task?.owner);
     _progressController = TextEditingController(
       text: '${task?.percentComplete ?? 0}',
     );
@@ -105,7 +128,6 @@ class _TaskDialogState extends State<_TaskDialog> {
   @override
   void dispose() {
     _nameController.dispose();
-    _ownerController.dispose();
     _progressController.dispose();
     super.dispose();
   }
@@ -146,23 +168,24 @@ class _TaskDialogState extends State<_TaskDialog> {
       );
       return;
     }
+    final task = PlanTask(
+      id: _taskId,
+      projectId: widget.projectId,
+      phaseId: _phaseId,
+      name: _nameController.text.trim(),
+      owner: widget.task?.owner ?? '',
+      durationDays: duration,
+      manualStartDate: _startDate,
+      percentComplete: int.parse(_progressController.text),
+      parentTaskId: _parentTaskId,
+      dependencyTaskIds: _dependencyTaskIds.toList(),
+      isMilestone: _isMilestone,
+      sortOrder: widget.task?.sortOrder ?? widget.tasks.length,
+      baselineStartDate: widget.task?.baselineStartDate,
+      baselineEndDate: widget.task?.baselineEndDate,
+    );
     Navigator.of(context).pop(
-      PlanTask(
-        id: widget.task?.id ?? 'task-${DateTime.now().microsecondsSinceEpoch}',
-        projectId: widget.projectId,
-        phaseId: _phaseId,
-        name: _nameController.text.trim(),
-        owner: _ownerController.text.trim(),
-        durationDays: duration,
-        manualStartDate: _startDate,
-        percentComplete: int.parse(_progressController.text),
-        parentTaskId: _parentTaskId,
-        dependencyTaskIds: _dependencyTaskIds.toList(),
-        isMilestone: _isMilestone,
-        sortOrder: widget.task?.sortOrder ?? widget.tasks.length,
-        baselineStartDate: widget.task?.baselineStartDate,
-        baselineEndDate: widget.task?.baselineEndDate,
-      ),
+      TaskDraft(task: task, allocations: _allocations),
     );
   }
 
@@ -172,7 +195,36 @@ class _TaskDialogState extends State<_TaskDialog> {
       options: options,
       selectedIds: _dependencyTaskIds,
     );
-    if (selected == null) return;
+    if (selected == null || !mounted) return;
+
+    // Validate the proposed dependencies against the whole plan before
+    // applying, so a circular/conflicting link raises a warning popup and the
+    // task is kept untouched rather than silently dropped on save.
+    final conflict = _dependencyConflict(selected);
+    if (conflict != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          icon: const Icon(Icons.error_outline, color: Colors.redAccent),
+          title: const Text('Dependency conflict'),
+          content: SizedBox(
+            width: 420,
+            child: Text(
+              "$conflict\n\nThe dependency wasn't applied — this task's "
+              'existing links are unchanged.',
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Got it'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     setState(() {
       _dependencyTaskIds = selected;
       if (_dependencyTaskIds.isEmpty) return;
@@ -185,11 +237,55 @@ class _TaskDialogState extends State<_TaskDialog> {
       final duration = _isMilestone
           ? 0
           : _calendar.workingDaysInclusive(_startDate, _plannedEndDate);
+      // Auto-adjust: the dependent task starts the working day after the
+      // latest dependency finishes.
       _startDate = _calendar.nextWorkingDay(latestEnd);
       _plannedEndDate = _isMilestone
           ? _startDate
           : _calendar.endDate(start: _startDate, durationDays: duration);
     });
+  }
+
+  /// Returns a human-readable message if applying [proposed] as this task's
+  /// dependencies would break the schedule (cycle, self-reference, etc.),
+  /// otherwise null.
+  String? _dependencyConflict(Set<String> proposed) {
+    final proposedTasks = <ScheduleTaskInput>[];
+    for (final candidate in widget.tasks) {
+      final isThis = candidate.id == _taskId;
+      proposedTasks.add(
+        ScheduleTaskInput(
+          id: candidate.id,
+          durationDays: candidate.durationDays,
+          manualStart: candidate.manualStartDate,
+          dependencyIds: isThis
+              ? proposed.toList()
+              : candidate.dependencyTaskIds,
+          parentId: candidate.parentTaskId,
+          isMilestone: candidate.isMilestone,
+          effectiveEnd: candidate.effectiveEndDate,
+        ),
+      );
+    }
+    // A brand-new task is not yet in widget.tasks; add it so its links count.
+    if (widget.tasks.every((t) => t.id != _taskId)) {
+      proposedTasks.add(
+        ScheduleTaskInput(
+          id: _taskId,
+          durationDays: _isMilestone ? 0 : 1,
+          manualStart: _startDate,
+          dependencyIds: proposed.toList(),
+          parentId: _parentTaskId,
+          isMilestone: _isMilestone,
+        ),
+      );
+    }
+    try {
+      _calculator.calculate(proposedTasks);
+      return null;
+    } on ScheduleValidationException catch (error) {
+      return error.message;
+    }
   }
 
   String _formatDate(DateTime date) {
@@ -257,35 +353,26 @@ class _TaskDialogState extends State<_TaskDialog> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        key: const Key('task-owner-field'),
-                        controller: _ownerController,
-                        decoration: const InputDecoration(labelText: 'Owner'),
-                        validator: _required,
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: 220,
+                    child: TextFormField(
+                      controller: _progressController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Progress',
+                        suffixText: '%',
                       ),
+                      validator: (value) {
+                        final number = int.tryParse(value ?? '');
+                        if (number == null || number < 0 || number > 100) {
+                          return 'Enter 0–100';
+                        }
+                        return null;
+                      },
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextFormField(
-                        controller: _progressController,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Progress',
-                          suffixText: '%',
-                        ),
-                        validator: (value) {
-                          final number = int.tryParse(value ?? '');
-                          if (number == null || number < 0 || number > 100) {
-                            return 'Enter 0–100';
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -382,6 +469,21 @@ class _TaskDialogState extends State<_TaskDialog> {
                   onEdit: dependencyOptions.isEmpty
                       ? () {}
                       : () => _editDependencies(dependencyOptions),
+                ),
+                const SizedBox(height: 16),
+                AssigneesEditor(
+                  assignees: _allocations,
+                  people: widget.people,
+                  projectId: widget.projectId,
+                  taskId: _taskId,
+                  onAssign: (allocation) => setState(
+                    () => _allocations = [..._allocations, allocation],
+                  ),
+                  onUnassign: (id) => setState(
+                    () => _allocations = _allocations
+                        .where((a) => a.id != id)
+                        .toList(),
+                  ),
                 ),
               ],
             ),

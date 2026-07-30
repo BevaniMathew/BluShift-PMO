@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
-import 'package:project_planner/features/framework/domain/delivery_framework.dart';
+import 'package:project_planner/features/recipe/domain/delivery_recipe.dart';
 
-/// Per-project delivery framework. Shows only the assurance items the project
+/// Per-project delivery recipe. Shows only the assurance items the project
 /// tracks (seeded from its recipe at setup), grouped by stage. Completion state
 /// is persisted on the project via [onToggle].
-class FrameworkView extends StatelessWidget {
-  const FrameworkView({
+class RecipeView extends StatelessWidget {
+  const RecipeView({
     super.key,
     required this.selectedItemIds,
     required this.completedItemIds,
@@ -24,7 +24,7 @@ class FrameworkView extends StatelessWidget {
 
     // Stages that carry at least one selected item, in catalog order.
     final stages = [
-      for (final stage in deliveryFramework)
+      for (final stage in deliveryRecipe)
         if (stage.items.any((i) => selected.contains(i.id))) stage,
     ];
 
@@ -36,7 +36,7 @@ class FrameworkView extends StatelessWidget {
         child: Padding(
           padding: EdgeInsets.all(40),
           child: Text(
-            'No framework items are configured for this project.\n'
+            'No recipe items are configured for this project.\n'
             'Set them up in Admin → Project recipes, or add them at project setup.',
             textAlign: TextAlign.center,
           ),
@@ -55,7 +55,7 @@ class FrameworkView extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Delivery framework',
+                    'Delivery recipe',
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   const SizedBox(height: 4),

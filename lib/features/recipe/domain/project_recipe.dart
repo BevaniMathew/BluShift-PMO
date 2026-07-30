@@ -1,4 +1,4 @@
-import 'package:project_planner/features/framework/domain/delivery_framework.dart';
+import 'package:project_planner/features/recipe/domain/delivery_recipe.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
 
 /// The curated "recipe" for an engagement type: which stages run and which
@@ -56,7 +56,7 @@ ProjectRecipe defaultRecipeFor(EngagementType type) {
       return ProjectRecipe(
         engagementType: type,
         enabledStageNumbers: const {1, 2, 3, 4, 5, 6},
-        enabledItemIds: allFrameworkItemIds,
+        enabledItemIds: allRecipeItemIds,
       );
 
     case EngagementType.build:

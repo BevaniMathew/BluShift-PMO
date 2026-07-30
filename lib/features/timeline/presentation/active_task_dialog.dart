@@ -71,7 +71,6 @@ class _ActiveTaskDialog extends StatefulWidget {
 class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
-  late final TextEditingController _ownerController;
   late final TextEditingController _progressController;
   late String _phaseId;
   late String? _parentTaskId;
@@ -84,7 +83,6 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.task.name);
-    _ownerController = TextEditingController(text: widget.task.owner);
     _progressController = TextEditingController(
       text: '${widget.task.percentComplete}',
     );
@@ -99,7 +97,6 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
   @override
   void dispose() {
     _nameController.dispose();
-    _ownerController.dispose();
     _progressController.dispose();
     super.dispose();
   }
@@ -164,7 +161,6 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
       widget.task.copyWith(
         name: _nameController.text.trim(),
         phaseId: _phaseId,
-        owner: _ownerController.text.trim(),
         percentComplete: progress,
         parentTaskId: _parentTaskId,
         clearParent: _parentTaskId == null,
@@ -261,16 +257,6 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
                         onChanged: parentOptions.isEmpty
                             ? null
                             : (value) => setState(() => _parentTaskId = value),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextFormField(
-                        controller: _ownerController,
-                        decoration: const InputDecoration(
-                          labelText: 'Lead (accountable)',
-                        ),
-                        validator: _required,
                       ),
                     ),
                   ],

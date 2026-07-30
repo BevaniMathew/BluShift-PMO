@@ -156,6 +156,7 @@ class InMemoryProjectPlanRepository implements ProjectPlanRepository {
           durationDays: 2,
           manualStartDate: DateTime(2026, 9, 14),
           percentComplete: 100,
+          executionStatus: TaskExecutionStatus.done,
           sortOrder: 0,
           baselineStartDate: DateTime(2026, 9, 14),
           baselineEndDate: DateTime(2026, 9, 15),
@@ -169,6 +170,7 @@ class InMemoryProjectPlanRepository implements ProjectPlanRepository {
           durationDays: 1,
           manualStartDate: DateTime(2026, 9, 16),
           percentComplete: 38,
+          executionStatus: TaskExecutionStatus.inProgress,
           sortOrder: 0,
           baselineStartDate: DateTime(2026, 9, 16),
           baselineEndDate: DateTime(2026, 9, 24),
@@ -182,6 +184,7 @@ class InMemoryProjectPlanRepository implements ProjectPlanRepository {
           durationDays: 5,
           manualStartDate: DateTime(2026, 9, 16),
           percentComplete: 75,
+          executionStatus: TaskExecutionStatus.inProgress,
           parentTaskId: 'build',
           dependencyTaskIds: const ['requirements'],
           sortOrder: 0,
@@ -843,6 +846,23 @@ class InMemoryProjectPlanRepository implements ProjectPlanRepository {
     final renamed = _phases[index].copyWith(name: name.trim());
     _phases[index] = renamed;
     return renamed;
+  }
+
+  @override
+  Phase updatePhase({
+    required String phaseId,
+    required String name,
+    required DateTime startDate,
+    required DateTime endDate,
+  }) {
+    final index = _phases.indexWhere((phase) => phase.id == phaseId);
+    final updated = _phases[index].copyWith(
+      name: name.trim(),
+      startDate: startDate,
+      endDate: endDate,
+    );
+    _phases[index] = updated;
+    return updated;
   }
 
   @override

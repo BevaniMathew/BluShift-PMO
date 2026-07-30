@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
-import 'package:project_planner/features/framework/data/recipe_repository.dart';
-import 'package:project_planner/features/framework/domain/delivery_framework.dart';
-import 'package:project_planner/features/framework/domain/project_recipe.dart';
+import 'package:project_planner/features/recipe/data/recipe_repository.dart';
+import 'package:project_planner/features/recipe/domain/delivery_recipe.dart';
+import 'package:project_planner/features/recipe/domain/project_recipe.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
 
 /// Admin control point for the per-engagement-type recipes. Pick a type on the
@@ -199,7 +199,7 @@ class _AdminRecipesViewState extends State<AdminRecipesView> {
         Expanded(
           child: ListView(
             children: [
-              for (final stage in deliveryFramework)
+              for (final stage in deliveryRecipe)
                 _StageCard(
                   stage: stage,
                   stageSelectable: !_isSprint,

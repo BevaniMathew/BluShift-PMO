@@ -3,7 +3,7 @@ import 'package:project_planner/core/auth/auth_gate.dart';
 import 'package:project_planner/core/firebase/firebase_repositories.dart';
 import 'package:project_planner/core/shell/workspace_root.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
-import 'package:project_planner/features/framework/data/recipe_repository.dart';
+import 'package:project_planner/features/recipe/data/recipe_repository.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/data/in_memory_project_repository.dart';
 import 'package:project_planner/features/timeline/data/in_memory_project_plan_repository.dart';

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:project_planner/core/shell/app_sidebar.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
-import 'package:project_planner/features/framework/presentation/framework_view.dart';
+import 'package:project_planner/features/recipe/presentation/recipe_view.dart';
 import 'package:project_planner/features/commercials/commercials_view.dart';
 import 'package:project_planner/features/commercials/margin.dart';
 import 'package:project_planner/features/people/people_repository.dart';
@@ -47,6 +47,7 @@ class TimelinePage extends StatefulWidget {
 
 class _TimelinePageState extends State<TimelinePage> {
   static const _calculator = ScheduleCalculator();
+  static const _calendar = WorkingDayCalendar();
 
   final Set<String> _collapsedPhaseIds = {};
   final Set<String> _collapsedTaskIds = {};
@@ -83,9 +84,90 @@ class _TimelinePageState extends State<TimelinePage> {
   }
 
   Future<void> _addPhase() async {
+    if (_project.isSprintBased) {
+      await _addSprint();
+      return;
+    }
     final name = await showPhaseDialog(context);
     if (name == null || !mounted) return;
     widget.repository.addPhase(projectId: _project.id, name: name);
+    setState(() {});
+  }
+
+  /// A fresh sprint window starting the working day after the last sprint ends
+  /// (or at the project start), defaulting to two working weeks.
+  (DateTime, DateTime) _nextSprintWindow() {
+    final ends = _phases
+        .where((p) => p.endDate != null)
+        .map((p) => p.endDate!)
+        .toList();
+    var start = ends.isEmpty
+        ? _calendar.normalize(_project.startDate)
+        : _calendar.nextWorkingDay(
+            ends.reduce((a, b) => a.isAfter(b) ? a : b),
+          );
+    if (!_calendar.isWorkingDay(start)) start = _calendar.nextWorkingDay(start);
+    return (start, _calendar.endDate(start: start, durationDays: 10));
+  }
+
+  Future<void> _addSprint() async {
+    final (start, end) = _nextSprintWindow();
+    final draft = await showSprintDialog(
+      context,
+      initialName: 'Sprint ${_phases.length + 1}',
+      initialStart: start,
+      initialEnd: end,
+    );
+    if (draft == null || !mounted) return;
+    widget.repository.addPhase(
+      projectId: _project.id,
+      name: draft.name,
+      startDate: draft.start,
+      endDate: draft.end,
+    );
+    setState(() {});
+  }
+
+  Future<void> _editSprint(Phase phase) async {
+    final fallbackStart = phase.startDate ?? _calendar.normalize(_project.startDate);
+    final draft = await showSprintDialog(
+      context,
+      initialName: phase.name,
+      initialStart: fallbackStart,
+      initialEnd:
+          phase.endDate ??
+          _calendar.endDate(start: fallbackStart, durationDays: 10),
+    );
+    if (draft == null || !mounted) return;
+    widget.repository.updatePhase(
+      phaseId: phase.id,
+      name: draft.name,
+      startDate: draft.start,
+      endDate: draft.end,
+    );
+    setState(() {});
+  }
+
+  /// The target end date is editable during planning and frozen once the
+  /// baseline plan is fixed.
+  Future<void> _editTarget() async {
+    if (_project.isTargetLocked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Target date is locked by the baseline plan.'),
+        ),
+      );
+      return;
+    }
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _project.targetEndDate ?? _project.startDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2040),
+    );
+    if (picked == null || !mounted) return;
+    _project = _project.copyWith(targetEndDate: picked);
+    widget.projectRepository.saveProject(_project);
     setState(() {});
   }
 
@@ -104,12 +186,14 @@ class _TimelinePageState extends State<TimelinePage> {
       await _updateActiveTask(task);
       return;
     }
-    final saved = await showTaskDialog(
+    final draft = await showTaskDialog(
       context: context,
       projectId: _project.id,
       phases: _phases,
       tasks: _tasks,
       schedule: _calculate(),
+      people: widget.peopleRepository.getPeople(),
+      allocations: _assigneesFor(task?.id ?? ''),
       task: task,
       initialPhaseId: initialPhaseId,
       initialStart: initialStart,
@@ -121,7 +205,8 @@ class _TimelinePageState extends State<TimelinePage> {
               setState(() {});
             },
     );
-    if (saved == null || !mounted) return;
+    if (draft == null || !mounted) return;
+    final saved = draft.task;
 
     final proposedTasks = [..._tasks];
     final index = proposedTasks.indexWhere(
@@ -136,13 +221,51 @@ class _TimelinePageState extends State<TimelinePage> {
       _calculate(proposedTasks);
     } on ScheduleValidationException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
+      // Surface as a warning popup and keep the task's prior state — the edit
+      // is not silently dropped.
+      await _showConflictDialog(error.message);
       return;
     }
     widget.repository.saveTask(saved);
+    _reconcileAllocations(saved.id, draft.allocations);
     setState(() {});
+  }
+
+  /// Replace the persisted allocations for [taskId] with [next], so the task
+  /// dialog's allocation multi-select flows straight to the allocation board
+  /// and commercials.
+  void _reconcileAllocations(String taskId, List<TaskAllocation> next) {
+    final nextIds = next.map((a) => a.id).toSet();
+    for (final existing in _assigneesFor(taskId)) {
+      if (!nextIds.contains(existing.id)) {
+        widget.repository.deleteAllocation(existing.id);
+      }
+    }
+    for (final allocation in next) {
+      widget.repository.saveAllocation(allocation);
+    }
+  }
+
+  Future<void> _showConflictDialog(String message) {
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.error_outline, color: BluShift.red),
+        title: const Text('Schedule conflict'),
+        content: SizedBox(
+          width: 420,
+          child: Text(
+            '$message\n\nNo changes were applied — the task is unchanged.',
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Got it'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _logEvent(
@@ -168,6 +291,19 @@ class _TimelinePageState extends State<TimelinePage> {
       .getAllocations(_project.id)
       .where((a) => a.taskId == taskId)
       .toList();
+
+  /// A comma-separated list of allocated people per task for the Gantt's team
+  /// column, falling back to the legacy owner label for un-allocated seed data.
+  Map<String, String> _assigneesByTaskId() {
+    final byTask = <String, List<String>>{};
+    for (final a in widget.repository.getAllocations(_project.id)) {
+      byTask.putIfAbsent(a.taskId, () => []).add(a.person);
+    }
+    return {
+      for (final task in _tasks)
+        task.id: byTask[task.id]?.join(', ') ?? task.owner,
+    };
+  }
 
   void _assign(TaskAllocation allocation, String taskName) {
     widget.repository.saveAllocation(allocation);
@@ -255,7 +391,25 @@ class _TimelinePageState extends State<TimelinePage> {
       people: widget.peopleRepository.getPeople(),
       onOpenTask: _openTask,
       onResolvePending: _resolvePending,
+      onStatusChanged: _changeStatus,
     );
+  }
+
+  /// Move a task between Kanban columns: update its workflow status (kept
+  /// separate from health), persisting a matching progress bookend.
+  void _changeStatus(PlanTask task, TaskExecutionStatus status) {
+    final fresh = widget.repository
+        .getTasks(_project.id)
+        .firstWhere((t) => t.id == task.id, orElse: () => task);
+    var updated = fresh.copyWith(executionStatus: status);
+    if (status == TaskExecutionStatus.done) {
+      updated = updated.copyWith(percentComplete: 100);
+    } else if (status == TaskExecutionStatus.notStarted) {
+      updated = updated.copyWith(percentComplete: 0);
+    }
+    widget.repository.saveTask(updated);
+    _logTaskChanges(fresh, updated);
+    setState(() {});
   }
 
   /// Resolve a developer-submitted off-plan completion: run the shift-or-hold
@@ -522,6 +676,10 @@ class _TimelinePageState extends State<TimelinePage> {
   Future<void> _phaseAction(Phase phase, String action) async {
     switch (action) {
       case 'rename':
+        if (_project.isSprintBased) {
+          await _editSprint(phase);
+          return;
+        }
         final name = await showPhaseDialog(context, initialName: phase.name);
         if (name != null && mounted) {
           widget.repository.renamePhase(phaseId: phase.id, name: name);
@@ -665,7 +823,7 @@ class _TimelinePageState extends State<TimelinePage> {
     setState(() {});
   }
 
-  void _toggleFrameworkItem(String itemId, bool complete) {
+  void _toggleRecipeItem(String itemId, bool complete) {
     final completed = {..._project.completedItemIds};
     complete ? completed.add(itemId) : completed.remove(itemId);
     _project = _project.copyWith(completedItemIds: completed.toList());
@@ -704,8 +862,8 @@ class _TimelinePageState extends State<TimelinePage> {
                 icon: Icons.view_timeline_outlined,
               ),
               SidebarItem(
-                id: 'framework',
-                label: 'Framework',
+                id: 'recipe',
+                label: 'Recipe',
                 icon: Icons.fact_check_outlined,
               ),
               SidebarItem(
@@ -744,8 +902,8 @@ class _TimelinePageState extends State<TimelinePage> {
                             taskCount: tasks.length,
                             onOpenPlan: () =>
                                 setState(() => _selectedView = 'timeline'),
-                            onOpenFramework: () =>
-                                setState(() => _selectedView = 'framework'),
+                            onOpenRecipe: () =>
+                                setState(() => _selectedView = 'recipe'),
                             onOpenDelivery: () =>
                                 setState(() => _selectedView = 'delivery'),
                           )
@@ -760,11 +918,11 @@ class _TimelinePageState extends State<TimelinePage> {
                             schedule: schedule,
                             people: widget.peopleRepository,
                           )
-                        : _selectedView == 'framework'
-                        ? FrameworkView(
+                        : _selectedView == 'recipe'
+                        ? RecipeView(
                             selectedItemIds: _project.selectedItemIds,
                             completedItemIds: _project.completedItemIds,
-                            onToggle: _toggleFrameworkItem,
+                            onToggle: _toggleRecipeItem,
                           )
                         : _selectedView == 'changes'
                         ? _ChangeLogView(
@@ -807,7 +965,11 @@ class _TimelinePageState extends State<TimelinePage> {
                                 ),
                                 isPlanning:
                                     _project.status == ProjectStatus.planning,
+                                isSprintBased: _project.isSprintBased,
                                 onFixPlan: _fixPlan,
+                                targetEnd: _project.targetEndDate,
+                                targetLocked: _project.isTargetLocked,
+                                onEditTarget: _editTarget,
                               ),
                               const SizedBox(height: 12),
                               _EndDateBanner(
@@ -823,6 +985,7 @@ class _TimelinePageState extends State<TimelinePage> {
                                   collapsedPhaseIds: _collapsedPhaseIds,
                                   collapsedTaskIds: _collapsedTaskIds,
                                   showDetails: _showDetails,
+                                  assigneesByTaskId: _assigneesByTaskId(),
                                   onTogglePhase: _togglePhase,
                                   onToggleTask: _toggleTask,
                                   onOpenTask: _openTask,
@@ -852,7 +1015,11 @@ class _TimelineToolbar extends StatelessWidget {
     required this.onAddTask,
     required this.onToggleDetails,
     required this.isPlanning,
+    required this.isSprintBased,
     required this.onFixPlan,
+    required this.targetEnd,
+    required this.targetLocked,
+    required this.onEditTarget,
   });
 
   final bool showDetails;
@@ -860,7 +1027,11 @@ class _TimelineToolbar extends StatelessWidget {
   final VoidCallback onAddTask;
   final VoidCallback onToggleDetails;
   final bool isPlanning;
+  final bool isSprintBased;
   final VoidCallback onFixPlan;
+  final DateTime? targetEnd;
+  final bool targetLocked;
+  final VoidCallback onEditTarget;
 
   @override
   Widget build(BuildContext context) {
@@ -876,7 +1047,7 @@ class _TimelineToolbar extends StatelessWidget {
               key: const Key('add-phase-button'),
               onPressed: onAddPhase,
               icon: const Icon(Icons.add, size: 18),
-              label: const Text('Phase'),
+              label: Text(isSprintBased ? 'Sprint' : 'Phase'),
             ),
             FilledButton.icon(
               key: const Key('add-task-button'),
@@ -888,7 +1059,21 @@ class _TimelineToolbar extends StatelessWidget {
         ),
         Wrap(
           spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            OutlinedButton.icon(
+              key: const Key('target-date-button'),
+              onPressed: onEditTarget,
+              icon: Icon(
+                targetLocked ? Icons.lock_outline : Icons.flag_outlined,
+                size: 18,
+              ),
+              label: Text(
+                targetEnd == null
+                    ? 'Set target'
+                    : 'Target ${formatDate(targetEnd!)}',
+              ),
+            ),
             OutlinedButton.icon(
               key: const Key('toggle-details-button'),
               onPressed: onToggleDetails,
@@ -899,7 +1084,7 @@ class _TimelineToolbar extends StatelessWidget {
                 size: 18,
               ),
               label: Text(
-                showDetails ? 'Hide owner & progress' : 'Show owner & progress',
+                showDetails ? 'Hide allocation & progress' : 'Show allocation & progress',
               ),
             ),
             if (isPlanning)

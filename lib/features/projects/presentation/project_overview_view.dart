@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
-import 'package:project_planner/features/framework/domain/delivery_framework.dart';
+import 'package:project_planner/features/recipe/domain/delivery_recipe.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
 
 class ProjectOverviewView extends StatelessWidget {
@@ -9,14 +9,14 @@ class ProjectOverviewView extends StatelessWidget {
     required this.project,
     required this.taskCount,
     required this.onOpenPlan,
-    required this.onOpenFramework,
+    required this.onOpenRecipe,
     required this.onOpenDelivery,
   });
 
   final Project project;
   final int taskCount;
   final VoidCallback onOpenPlan;
-  final VoidCallback onOpenFramework;
+  final VoidCallback onOpenRecipe;
   final VoidCallback onOpenDelivery;
 
   @override
@@ -46,7 +46,7 @@ class ProjectOverviewView extends StatelessWidget {
               ],
             ),
             FilledButton.icon(
-              onPressed: planning ? onOpenPlan : onOpenFramework,
+              onPressed: planning ? onOpenPlan : onOpenRecipe,
               icon: Icon(
                 planning ? Icons.view_timeline_outlined : Icons.fact_check,
               ),
@@ -115,7 +115,7 @@ class ProjectOverviewView extends StatelessWidget {
                   number: 2,
                   title: 'Baseline project plan',
                   subtitle: taskCount == 0
-                      ? 'Add tasks, dependencies, owners and dates.'
+                      ? 'Add tasks, dependencies, allocations and dates.'
                       : '$taskCount tasks ready for review and baseline.',
                   status: planning ? 'In progress' : 'Complete',
                   complete: !planning,
@@ -134,10 +134,10 @@ class ProjectOverviewView extends StatelessWidget {
                   number: 4,
                   title: 'Stage gates & assurance',
                   subtitle:
-                      '${deliveryFramework.length} gates with deliverables, internal and client checklists.',
+                      '${deliveryRecipe.length} gates with deliverables, internal and client checklists.',
                   status: 'Ready',
                   complete: false,
-                  onTap: onOpenFramework,
+                  onTap: onOpenRecipe,
                   last: true,
                 ),
               ],

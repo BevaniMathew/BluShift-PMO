@@ -8,8 +8,10 @@ import 'package:project_planner/features/timeline/domain/plan_task.dart';
 import 'package:project_planner/features/timeline/domain/task_allocation.dart';
 import 'package:scheduling_engine/scheduling_engine.dart';
 
-/// The Delivery section: a Kanban of timeline tasks in status columns, with
-/// phase and person filters. Clicking a card opens the task detail.
+/// The Delivery section: a Kanban of timeline tasks in workflow-status columns
+/// (To do / In progress / Done), with phase and person filters. Task health
+/// (on track / at risk / blocked) shows as a badge, kept separate from status.
+/// Cards are drag-and-droppable between columns to change their status.
 class DeliveryKanbanView extends StatefulWidget {
   const DeliveryKanbanView({
     super.key,
@@ -21,6 +23,9 @@ class DeliveryKanbanView extends StatefulWidget {
     required this.people,
     required this.onOpenTask,
     required this.onResolvePending,
+    required this.onStatusChanged,
+    this.title = 'Delivery board',
+    this.eyebrow = 'DELIVERY',
   });
 
   final Project project;
@@ -31,6 +36,11 @@ class DeliveryKanbanView extends StatefulWidget {
   final List<Person> people;
   final ValueChanged<PlanTask> onOpenTask;
   final ValueChanged<PlanTask> onResolvePending;
+
+  /// Called when a card is dragged to a different status column.
+  final void Function(PlanTask task, TaskExecutionStatus status) onStatusChanged;
+  final String title;
+  final String eyebrow;
 
   @override
   State<DeliveryKanbanView> createState() => _DeliveryKanbanViewState();
@@ -54,16 +64,6 @@ class _DeliveryKanbanViewState extends State<DeliveryKanbanView> {
     return true;
   }
 
-  String _column(PlanTask t) {
-    if (t.executionStatus == TaskExecutionStatus.done) return 'done';
-    if (t.health == TaskHealth.blocked) return 'blocked';
-    if (t.executionStatus == TaskExecutionStatus.inProgress ||
-        t.percentComplete > 0) {
-      return 'inprogress';
-    }
-    return 'todo';
-  }
-
   @override
   Widget build(BuildContext context) {
     if (widget.project.status == ProjectStatus.planning) {
@@ -83,11 +83,11 @@ class _DeliveryKanbanViewState extends State<DeliveryKanbanView> {
         .toList();
     final pending = widget.tasks.where((t) => t.awaitingDecision).toList();
 
-    final columns = <(String, String, Color)>[
-      ('todo', 'To do', BluShift.muted),
-      ('inprogress', 'In progress', BluShift.blue),
-      ('blocked', 'Blocked', BluShift.red),
-      ('done', 'Done', BluShift.green),
+    // Columns are driven by workflow status only; health is a card badge.
+    final columns = <(String, TaskExecutionStatus, Color)>[
+      ('To do', TaskExecutionStatus.notStarted, BluShift.muted),
+      ('In progress', TaskExecutionStatus.inProgress, BluShift.blue),
+      ('Done', TaskExecutionStatus.done, BluShift.green),
     ];
 
     final personNames = <String>{};
@@ -98,7 +98,7 @@ class _DeliveryKanbanViewState extends State<DeliveryKanbanView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('DELIVERY', style: BluShift.sectionLabel),
+        Text(widget.eyebrow, style: BluShift.sectionLabel),
         const SizedBox(height: 6),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -107,7 +107,7 @@ class _DeliveryKanbanViewState extends State<DeliveryKanbanView> {
           runSpacing: 12,
           children: [
             Text(
-              'Delivery board',
+              widget.title,
               style: Theme.of(context).textTheme.headlineMedium,
             ),
             Wrap(
@@ -148,13 +148,20 @@ class _DeliveryKanbanViewState extends State<DeliveryKanbanView> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final (key, label, color) in columns)
+                  for (final (label, status, color) in columns)
                     _Column(
                       label: label,
                       color: color,
+                      onAcceptTask: (task) {
+                        if (task.executionStatus != status) {
+                          widget.onStatusChanged(task, status);
+                        }
+                      },
                       cards: [
-                        for (final t in board.where((t) => _column(t) == key))
+                        for (final t
+                            in board.where((t) => t.executionStatus == status))
                           _Card(
+                            key: ValueKey(t.id),
                             task: t,
                             phaseName: widget.phases
                                     .where((p) => p.id == t.phaseId)
@@ -178,57 +185,110 @@ class _DeliveryKanbanViewState extends State<DeliveryKanbanView> {
 }
 
 class _Column extends StatelessWidget {
-  const _Column({required this.label, required this.color, required this.cards});
+  const _Column({
+    required this.label,
+    required this.color,
+    required this.cards,
+    required this.onAcceptTask,
+  });
 
   final String label;
   final Color color;
-  final List<Widget> cards;
+  final List<_Card> cards;
+  final ValueChanged<PlanTask> onAcceptTask;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 288,
-      margin: const EdgeInsets.only(right: 14),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: BluShift.wash,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: BluShift.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-            child: Row(
-              children: [
-                Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  label.toUpperCase(),
-                  style: BluShift.sectionLabel.copyWith(color: BluShift.ink),
-                ),
-                const Spacer(),
-                Text(
-                  '${cards.length}',
-                  style: BluShift.mono.copyWith(
-                    fontSize: 12.5,
-                    color: BluShift.muted,
-                  ),
-                ),
-              ],
+    return DragTarget<PlanTask>(
+      onWillAcceptWithDetails: (_) => true,
+      onAcceptWithDetails: (details) => onAcceptTask(details.data),
+      builder: (context, candidate, rejected) {
+        final hovering = candidate.isNotEmpty;
+        return Container(
+          width: 288,
+          margin: const EdgeInsets.only(right: 14),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: hovering ? BluShift.lightBlue : BluShift.wash,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: hovering ? BluShift.blue : BluShift.border,
+              width: hovering ? 1.5 : 1,
             ),
           ),
-          Expanded(
-            child: cards.isEmpty
-                ? const SizedBox.shrink()
-                : ListView(children: cards),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(
+                        color: color,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      label.toUpperCase(),
+                      style: BluShift.sectionLabel.copyWith(color: BluShift.ink),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${cards.length}',
+                      style: BluShift.mono.copyWith(
+                        fontSize: 12.5,
+                        color: BluShift.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: cards.isEmpty
+                    ? const _DropHint()
+                    : ListView(
+                        children: [
+                          for (final card in cards)
+                            Draggable<PlanTask>(
+                              data: card.task,
+                              dragAnchorStrategy: childDragAnchorStrategy,
+                              feedback: Material(
+                                color: Colors.transparent,
+                                child: SizedBox(width: 268, child: card),
+                              ),
+                              childWhenDragging: Opacity(
+                                opacity: 0.35,
+                                child: card,
+                              ),
+                              child: card,
+                            ),
+                        ],
+                      ),
+              ),
+            ],
           ),
-        ],
+        );
+      },
+    );
+  }
+}
+
+class _DropHint extends StatelessWidget {
+  const _DropHint();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Center(
+      child: Padding(
+        padding: EdgeInsets.all(12),
+        child: Text(
+          'Drop here',
+          style: TextStyle(fontSize: 11.5, color: BluShift.faint),
+        ),
       ),
     );
   }
@@ -236,6 +296,7 @@ class _Column extends StatelessWidget {
 
 class _Card extends StatelessWidget {
   const _Card({
+    super.key,
     required this.task,
     required this.phaseName,
     required this.assignees,
@@ -251,7 +312,7 @@ class _Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (healthColor, _) = switch (task.health) {
+    final (healthColor, healthLabel) = switch (task.health) {
       TaskHealth.onTrack => (BluShift.green, 'On track'),
       TaskHealth.atRisk => (BluShift.amber, 'At risk'),
       TaskHealth.blocked => (BluShift.red, 'Blocked'),
@@ -298,24 +359,33 @@ class _Card extends StatelessWidget {
                       const Icon(Icons.gavel_outlined, size: 15, color: BluShift.purple),
                   ],
                 ),
-                if (phaseName.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: BluShift.wash,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      phaseName,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: BluShift.muted,
-                        fontWeight: FontWeight.w600,
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _HealthBadge(color: healthColor, label: healthLabel),
+                    if (phaseName.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: BluShift.wash,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          phaseName,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: BluShift.muted,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -392,6 +462,43 @@ class _Card extends StatelessWidget {
           style: TextStyle(fontSize: 11, color: BluShift.faint),
         ),
     ];
+  }
+}
+
+class _HealthBadge extends StatelessWidget {
+  const _HealthBadge({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: color,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

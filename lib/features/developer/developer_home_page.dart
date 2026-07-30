@@ -1,3 +1,4 @@
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:project_planner/core/format.dart';
 import 'package:project_planner/core/shell/app_sidebar.dart';
@@ -209,14 +210,11 @@ class _DeveloperHomePageState extends State<DeveloperHomePage> {
   Widget _board() {
     final assigned = _assigned;
     final active = assigned.where((a) => !_done(a.$2)).toList();
-    final blocked = active.where((a) => a.$2.health == TaskHealth.blocked).toList();
+    final blocked =
+        active.where((a) => a.$2.health == TaskHealth.blocked).length;
     final inProgress = active
-        .where((a) => a.$2.health != TaskHealth.blocked && a.$2.percentComplete > 0)
-        .toList();
-    final todo = active
-        .where((a) => a.$2.health != TaskHealth.blocked && a.$2.percentComplete == 0)
-        .toList();
-    final done = assigned.where((a) => _done(a.$2)).toList();
+        .where((a) => a.$2.executionStatus == TaskExecutionStatus.inProgress)
+        .length;
     final dueThisWeek = active.where(_dueThisWeek).length;
 
     return ListView(
@@ -232,21 +230,75 @@ class _DeveloperHomePageState extends State<DeveloperHomePage> {
         const SizedBox(height: 20),
         _tiles(
           assigned: active.length,
-          inProgress: inProgress.length,
-          blocked: blocked.length,
+          inProgress: inProgress,
+          blocked: blocked,
           dueThisWeek: dueThisWeek,
         ),
         const SizedBox(height: 20),
         if (assigned.isEmpty)
           const _EmptyBoard()
         else ...[
-          _group('Blocked', blocked, BluShift.red),
-          _group('In progress', inProgress, BluShift.blue),
-          _group('To do', todo, BluShift.muted),
-          _group('Done', done, BluShift.green),
+          _HealthPie(tasks: active.map((a) => a.$2).toList()),
+          const SizedBox(height: 20),
+          Text('MY DELIVERY BOARD', style: BluShift.sectionLabel),
+          const SizedBox(height: 4),
+          Text(
+            'Drag a card to change its status.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          SizedBox(height: 520, child: _kanban(assigned)),
         ],
       ],
     );
+  }
+
+  Widget _kanban(List<_Assigned> assigned) {
+    final columns = <(String, TaskExecutionStatus, Color)>[
+      ('To do', TaskExecutionStatus.notStarted, BluShift.muted),
+      ('In progress', TaskExecutionStatus.inProgress, BluShift.blue),
+      ('Done', TaskExecutionStatus.done, BluShift.green),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minWidth: MediaQuery.sizeOf(context).width - 360,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final (label, status, color) in columns)
+              _DevColumn(
+                label: label,
+                color: color,
+                items: assigned
+                    .where((a) => a.$2.executionStatus == status)
+                    .toList(),
+                onAccept: (a) => _changeStatus(a, status),
+                onOpen: _openCard,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _changeStatus(_Assigned a, TaskExecutionStatus status) {
+    final task = a.$2;
+    if (task.executionStatus == status) return;
+    var updated = task.copyWith(executionStatus: status);
+    if (status == TaskExecutionStatus.done) {
+      updated = updated.copyWith(percentComplete: 100);
+    } else if (status == TaskExecutionStatus.notStarted) {
+      updated = updated.copyWith(percentComplete: 0);
+    }
+    widget.planRepository.saveTask(updated);
+    if (status == TaskExecutionStatus.done &&
+        task.executionStatus != TaskExecutionStatus.done) {
+      _log(a.$1.id, EventKind.completed, 'Completed', task.name);
+    }
+    setState(() {});
   }
 
   bool _done(PlanTask t) => t.executionStatus == TaskExecutionStatus.done;
@@ -328,41 +380,6 @@ class _DeveloperHomePageState extends State<DeveloperHomePage> {
           ],
         ),
       ),
-    );
-  }
-
-  Widget _group(String title, List<_Assigned> items, Color color) {
-    if (items.isEmpty) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(2, 6, 0, 10),
-          child: Row(
-            children: [
-              Text(title.toUpperCase(), style: BluShift.sectionLabel),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  '${items.length}',
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        for (final item in items) _MyCard(item: item, onTap: () => _openCard(item)),
-        const SizedBox(height: 8),
-      ],
     );
   }
 
@@ -493,6 +510,349 @@ class _DeveloperHomePageState extends State<DeveloperHomePage> {
     ProjectStatus.active => 'Active',
     ProjectStatus.complete => 'Complete',
   };
+}
+
+/// Donut of the developer's active-task health mix (on track / at risk /
+/// blocked) across all their projects.
+class _HealthPie extends StatelessWidget {
+  const _HealthPie({required this.tasks});
+
+  final List<PlanTask> tasks;
+
+  @override
+  Widget build(BuildContext context) {
+    final onTrack =
+        tasks.where((t) => t.health == TaskHealth.onTrack).length;
+    final atRisk = tasks.where((t) => t.health == TaskHealth.atRisk).length;
+    final blocked = tasks.where((t) => t.health == TaskHealth.blocked).length;
+    final total = tasks.length;
+    final segments = <(String, int, Color)>[
+      ('On track', onTrack, BluShift.green),
+      ('At risk', atRisk, BluShift.amber),
+      ('Blocked', blocked, BluShift.red),
+    ];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('TASK HEALTH', style: BluShift.sectionLabel),
+            const SizedBox(height: 4),
+            Text(
+              'Across your $total active card${total == 1 ? '' : 's'}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 14),
+            LayoutBuilder(
+              builder: (context, c) {
+                final chart = SizedBox(
+                  height: 150,
+                  width: 150,
+                  child: total == 0
+                      ? const Center(
+                          child: Text(
+                            'No active cards',
+                            style: TextStyle(color: BluShift.muted),
+                          ),
+                        )
+                      : PieChart(
+                          PieChartData(
+                            startDegreeOffset: -90,
+                            sectionsSpace: 2,
+                            centerSpaceRadius: 42,
+                            sections: [
+                              for (final (_, count, color) in segments)
+                                if (count > 0)
+                                  PieChartSectionData(
+                                    value: count.toDouble(),
+                                    color: color,
+                                    radius: 20,
+                                    showTitle: false,
+                                  ),
+                            ],
+                          ),
+                        ),
+                );
+                final legend = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final (label, count, color) in segments)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: color,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(label,
+                                style: const TextStyle(color: BluShift.body)),
+                            const SizedBox(width: 8),
+                            Text(
+                              total == 0
+                                  ? '0%'
+                                  : '${(count / total * 100).round()}% ($count)',
+                              style: BluShift.mono.copyWith(
+                                fontSize: 12.5,
+                                color: BluShift.ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                );
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    chart,
+                    const SizedBox(width: 24),
+                    Expanded(child: legend),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A drag-target status column for the developer delivery board.
+class _DevColumn extends StatelessWidget {
+  const _DevColumn({
+    required this.label,
+    required this.color,
+    required this.items,
+    required this.onAccept,
+    required this.onOpen,
+  });
+
+  final String label;
+  final Color color;
+  final List<_Assigned> items;
+  final ValueChanged<_Assigned> onAccept;
+  final ValueChanged<_Assigned> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return DragTarget<_Assigned>(
+      onWillAcceptWithDetails: (_) => true,
+      onAcceptWithDetails: (d) => onAccept(d.data),
+      builder: (context, candidate, rejected) {
+        final hovering = candidate.isNotEmpty;
+        return Container(
+          width: 300,
+          margin: const EdgeInsets.only(right: 14),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: hovering ? BluShift.lightBlue : BluShift.wash,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: hovering ? BluShift.blue : BluShift.border,
+              width: hovering ? 1.5 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(
+                        color: color,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      label.toUpperCase(),
+                      style: BluShift.sectionLabel.copyWith(color: BluShift.ink),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${items.length}',
+                      style: BluShift.mono.copyWith(
+                        fontSize: 12.5,
+                        color: BluShift.muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: items.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'Drop here',
+                          style:
+                              TextStyle(fontSize: 11.5, color: BluShift.faint),
+                        ),
+                      )
+                    : ListView(
+                        children: [
+                          for (final item in items)
+                            Draggable<_Assigned>(
+                              data: item,
+                              dragAnchorStrategy: childDragAnchorStrategy,
+                              feedback: Material(
+                                color: Colors.transparent,
+                                child: SizedBox(
+                                  width: 280,
+                                  child: _DevCard(item: item, onTap: () {}),
+                                ),
+                              ),
+                              childWhenDragging: Opacity(
+                                opacity: 0.35,
+                                child: _DevCard(item: item, onTap: () {}),
+                              ),
+                              child: _DevCard(
+                                item: item,
+                                onTap: () => onOpen(item),
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _DevCard extends StatelessWidget {
+  const _DevCard({required this.item, required this.onTap});
+
+  final _Assigned item;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final task = item.$2;
+    final end = item.$3?.end ?? task.baselineEndDate;
+    final (healthLabel, healthColor) = switch (task.health) {
+      TaskHealth.onTrack => ('On track', BluShift.green),
+      TaskHealth.atRisk => ('At risk', BluShift.amber),
+      TaskHealth.blocked => ('Blocked', BluShift.red),
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: BluShift.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        task.name,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                    if (task.awaitingDecision)
+                      const Icon(Icons.gavel_outlined,
+                          size: 15, color: BluShift.purple),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: healthColor.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        healthLabel,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: healthColor,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: BluShift.wash,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        item.$1.name,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: BluShift.muted,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text(
+                      '${task.percentComplete}%',
+                      style: BluShift.mono.copyWith(
+                        fontSize: 11.5,
+                        color: BluShift.body,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (end != null)
+                      Text(
+                        'Due ${formatDate(end)}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: BluShift.muted,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _MyCard extends StatelessWidget {
