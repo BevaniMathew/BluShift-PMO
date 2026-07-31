@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:project_planner/core/download/download.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
 import 'package:project_planner/core/format.dart';
+import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/timeline/domain/allocation_csv.dart';
 import 'package:project_planner/features/timeline/domain/phase.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
@@ -17,6 +18,7 @@ class AllocationView extends StatefulWidget {
     required this.tasks,
     required this.allocations,
     required this.schedule,
+    required this.people,
     required this.onSave,
     required this.onDelete,
     required this.onOpenTask,
@@ -28,6 +30,7 @@ class AllocationView extends StatefulWidget {
   final List<PlanTask> tasks;
   final List<TaskAllocation> allocations;
   final ScheduleResult schedule;
+  final PeopleRepository people;
   final ValueChanged<TaskAllocation> onSave;
   final ValueChanged<String> onDelete;
   final ValueChanged<PlanTask> onOpenTask;
@@ -75,6 +78,20 @@ class _AllocationViewState extends State<AllocationView> {
       if (date.weekday <= DateTime.friday) dates.add(date);
     }
     return dates;
+  }
+
+  /// The visible weekdays grouped into weeks (each starting Monday), so the grid
+  /// can show a weekly total column after each week.
+  List<List<DateTime>> get _weeks {
+    final weeks = <List<DateTime>>[];
+    for (final date in _dates) {
+      if (weeks.isEmpty || date.weekday == DateTime.monday) {
+        weeks.add(<DateTime>[date]);
+      } else {
+        weeks.last.add(date);
+      }
+    }
+    return weeks;
   }
 
   Future<void> _pickRangeDate(bool end) async {
@@ -153,16 +170,36 @@ class _AllocationViewState extends State<AllocationView> {
           .where((task) => !parentIds.contains(task.id) && !task.isMilestone)
           .toList(),
       schedule: widget.schedule,
+      people: widget.people.getPeople(),
       allocation: allocation,
     );
     if (result != null) widget.onSave(result);
   }
 
+  List<_PersonGroup> _groups() {
+    final map = <String, _PersonGroup>{};
+    for (final a in widget.allocations) {
+      final person = widget.people.byIdOrName(a.personId, a.person);
+      final key = person?.id ?? a.personId ?? a.person.toLowerCase();
+      map.putIfAbsent(
+        key,
+        () => _PersonGroup(
+          key: key,
+          name: person?.name ?? a.person,
+          capacity: person?.dailyCapacityHours ?? _capacity,
+          hasRate: (person?.costRate ?? 0) > 0,
+        ),
+      ).items.add(a);
+    }
+    return map.values.toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  }
+
   @override
   Widget build(BuildContext context) {
     final dates = _dates;
-    final people =
-        widget.allocations.map((item) => item.person).toSet().toList()..sort();
+    final weeks = _weeks;
+    final groups = _groups();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -179,7 +216,8 @@ class _AllocationViewState extends State<AllocationView> {
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const Text(
-                  'Planned hours per working day · capacity warning above 8h',
+                  'Planned hours per working day · flags days above a '
+                  "person's daily capacity",
                 ),
               ],
             ),
@@ -230,7 +268,7 @@ class _AllocationViewState extends State<AllocationView> {
         ),
         const SizedBox(height: 16),
         Expanded(
-          child: people.isEmpty
+          child: groups.isEmpty
               ? const Center(
                   child: Text('Add a person allocation to see daily demand.'),
                 )
@@ -240,16 +278,17 @@ class _AllocationViewState extends State<AllocationView> {
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: SizedBox(
-                      width: 260 + dates.length * 76,
+                      width: 260 + dates.length * 76 + weeks.length * 84,
                       child: ListView(
                         children: [
-                          _GridHeader(dates: dates),
-                          for (final person in people) ...[
-                            _personRow(person, dates),
-                            if (_expandedPeople.contains(person))
-                              ...widget.allocations
-                                  .where((item) => item.person == person)
-                                  .map((item) => _contributionRow(item, dates)),
+                          _GridHeader(weeks: weeks),
+                          for (final group in groups) ...[
+                            _personRow(group, weeks),
+                            if (_expandedPeople.contains(group.key))
+                              ...group.items.map(
+                                (item) =>
+                                    _contributionRow(item, group, weeks),
+                              ),
                           ],
                         ],
                       ),
@@ -261,13 +300,14 @@ class _AllocationViewState extends State<AllocationView> {
     );
   }
 
-  Widget _personRow(String person, List<DateTime> dates) {
-    final items = widget.allocations
-        .where((item) => item.person == person)
-        .toList();
-    final expanded = _expandedPeople.contains(person);
+  double _sumHours(List<TaskAllocation> items, DateTime date) =>
+      items.fold(0, (sum, item) => sum + _hours(item, date));
+
+  Widget _personRow(_PersonGroup group, List<List<DateTime>> weeks) {
+    final items = group.items;
+    final expanded = _expandedPeople.contains(group.key);
     return Container(
-      key: Key('allocation-person-$person'),
+      key: Key('allocation-person-${group.name}'),
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: Color(0xFFE6E9EF))),
       ),
@@ -277,33 +317,49 @@ class _AllocationViewState extends State<AllocationView> {
             width: 260,
             height: 62,
             child: ListTile(
-              key: Key('allocation-person-toggle-$person'),
+              key: Key('allocation-person-toggle-${group.name}'),
               dense: true,
-              leading: CircleAvatar(child: Text(person[0].toUpperCase())),
+              leading: CircleAvatar(child: Text(group.name[0].toUpperCase())),
               title: Text(
-                person,
+                group.name,
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
-              subtitle: Text('${items.length} task contribution(s)'),
+              subtitle: Text(
+                group.hasRate
+                    ? '${items.length} task contribution(s)'
+                    : '${items.length} task(s) · no cost rate set',
+                style: group.hasRate
+                    ? null
+                    : const TextStyle(color: BluShift.amber),
+              ),
               trailing: Icon(expanded ? Icons.expand_less : Icons.expand_more),
               onTap: () => setState(() {
                 expanded
-                    ? _expandedPeople.remove(person)
-                    : _expandedPeople.add(person);
+                    ? _expandedPeople.remove(group.key)
+                    : _expandedPeople.add(group.key);
               }),
             ),
           ),
-          for (final date in dates)
-            _HoursCell(
-              hours: items.fold(0, (sum, item) => sum + _hours(item, date)),
-              capacity: _capacity,
+          for (final week in weeks) ...[
+            for (final date in week)
+              _HoursCell(
+                hours: _sumHours(items, date),
+                capacity: group.capacity,
+              ),
+            _TotalCell(
+              hours: week.fold(0, (sum, date) => sum + _sumHours(items, date)),
             ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _contributionRow(TaskAllocation allocation, List<DateTime> dates) {
+  Widget _contributionRow(
+    TaskAllocation allocation,
+    _PersonGroup group,
+    List<List<DateTime>> weeks,
+  ) {
     final task = widget.tasks.firstWhere(
       (candidate) => candidate.id == allocation.taskId,
     );
@@ -337,18 +393,46 @@ class _AllocationViewState extends State<AllocationView> {
               ),
             ),
           ),
-          for (final date in dates)
-            _HoursCell(hours: _hours(allocation, date), capacity: _capacity),
+          for (final week in weeks) ...[
+            for (final date in week)
+              _HoursCell(
+                hours: _hours(allocation, date),
+                capacity: group.capacity,
+              ),
+            _TotalCell(
+              hours: week.fold(
+                0,
+                (sum, date) => sum + _hours(allocation, date),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-class _GridHeader extends StatelessWidget {
-  const _GridHeader({required this.dates});
+/// A person's rolled-up allocation rows, resolved to a real [Person] so the
+/// board can use their actual daily capacity and flag a missing cost rate.
+class _PersonGroup {
+  _PersonGroup({
+    required this.key,
+    required this.name,
+    required this.capacity,
+    required this.hasRate,
+  });
 
-  final List<DateTime> dates;
+  final String key;
+  final String name;
+  final double capacity;
+  final bool hasRate;
+  final List<TaskAllocation> items = [];
+}
+
+class _GridHeader extends StatelessWidget {
+  const _GridHeader({required this.weeks});
+
+  final List<List<DateTime>> weeks;
 
   @override
   Widget build(BuildContext context) {
@@ -368,18 +452,35 @@ class _GridHeader extends StatelessWidget {
               ),
             ),
           ),
-          for (final date in dates)
-            SizedBox(
-              width: 76,
+          for (final week in weeks) ...[
+            for (final date in week)
+              SizedBox(
+                width: 76,
+                height: 58,
+                child: Center(
+                  child: Text(
+                    '${weekdays[date.weekday - 1]}\n${date.day} ${_month(date.month)}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ),
+            const SizedBox(
+              width: 84,
               height: 58,
               child: Center(
                 child: Text(
-                  '${weekdays[date.weekday - 1]}\n${date.day} ${_month(date.month)}',
+                  'Week\ntotal',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 12),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: BluShift.body,
+                  ),
                 ),
               ),
             ),
+          ],
         ],
       ),
     );
@@ -436,6 +537,35 @@ class _HoursCell extends StatelessWidget {
   }
 }
 
+/// A per-week total cell, sitting after each week's day cells.
+class _TotalCell extends StatelessWidget {
+  const _TotalCell({required this.hours});
+
+  final double hours;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 84,
+      height: 54,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFFF1F4F8),
+        border: Border(left: BorderSide(color: BluShift.border)),
+      ),
+      child: hours == 0
+          ? Text('–', style: BluShift.mono.copyWith(color: BluShift.faint))
+          : Text(
+              '${hours.g}h',
+              style: BluShift.mono.copyWith(
+                fontWeight: FontWeight.w700,
+                color: BluShift.ink,
+              ),
+            ),
+    );
+  }
+}
+
 extension on double {
   String get g =>
       this == roundToDouble() ? toInt().toString() : toStringAsFixed(1);
@@ -446,6 +576,7 @@ Future<TaskAllocation?> showAllocationDialog({
   required String projectId,
   required List<PlanTask> tasks,
   required ScheduleResult schedule,
+  required List<Person> people,
   TaskAllocation? allocation,
 }) {
   return showDialog<TaskAllocation>(
@@ -454,6 +585,7 @@ Future<TaskAllocation?> showAllocationDialog({
       projectId: projectId,
       tasks: tasks,
       schedule: schedule,
+      people: people,
       allocation: allocation,
     ),
   );
@@ -464,12 +596,14 @@ class _AllocationDialog extends StatefulWidget {
     required this.projectId,
     required this.tasks,
     required this.schedule,
+    required this.people,
     this.allocation,
   });
 
   final String projectId;
   final List<PlanTask> tasks;
   final ScheduleResult schedule;
+  final List<Person> people;
   final TaskAllocation? allocation;
 
   @override
@@ -479,7 +613,7 @@ class _AllocationDialog extends StatefulWidget {
 class _AllocationDialogState extends State<_AllocationDialog> {
   final _formKey = GlobalKey<FormState>();
   late String _taskId;
-  late final TextEditingController _person;
+  String? _personId;
   late final TextEditingController _role;
   late final TextEditingController _hours;
   late bool _inherits;
@@ -490,7 +624,7 @@ class _AllocationDialogState extends State<_AllocationDialog> {
   void initState() {
     super.initState();
     _taskId = widget.allocation?.taskId ?? widget.tasks.first.id;
-    _person = TextEditingController(text: widget.allocation?.person);
+    _personId = _resolvePersonId(widget.allocation);
     _role = TextEditingController(text: widget.allocation?.role);
     _hours = TextEditingController(
       text: widget.allocation?.hoursPerDay.g ?? '8',
@@ -501,9 +635,21 @@ class _AllocationDialogState extends State<_AllocationDialog> {
     _end = widget.allocation?.endDate ?? scheduled.end;
   }
 
+  /// Match an existing allocation to a person by stored id first, then by name
+  /// (legacy data), so editing preselects the right person.
+  String? _resolvePersonId(TaskAllocation? allocation) {
+    if (allocation == null) return null;
+    for (final p in widget.people) {
+      if (p.id == allocation.personId) return p.id;
+    }
+    for (final p in widget.people) {
+      if (p.name.toLowerCase() == allocation.person.toLowerCase()) return p.id;
+    }
+    return null;
+  }
+
   @override
   void dispose() {
-    _person.dispose();
     _role.dispose();
     _hours.dispose();
     super.dispose();
@@ -539,7 +685,9 @@ class _AllocationDialogState extends State<_AllocationDialog> {
 
   void _save() {
     if (!_formKey.currentState!.validate()) return;
+    if (_personId == null) return;
     if (!_inherits && _end.isBefore(_start)) return;
+    final person = widget.people.firstWhere((p) => p.id == _personId);
     Navigator.of(context).pop(
       TaskAllocation(
         id:
@@ -547,8 +695,8 @@ class _AllocationDialogState extends State<_AllocationDialog> {
             'allocation-${DateTime.now().microsecondsSinceEpoch}',
         projectId: widget.projectId,
         taskId: _taskId,
-        person: _person.text.trim(),
-        personId: widget.allocation?.personId,
+        person: person.name,
+        personId: person.id,
         role: _role.text.trim(),
         hoursPerDay: double.parse(_hours.text),
         startDate: _inherits ? null : _start,
@@ -583,14 +731,32 @@ class _AllocationDialogState extends State<_AllocationDialog> {
               Row(
                 children: [
                   Expanded(
-                    child: TextFormField(
+                    child: DropdownButtonFormField<String>(
                       key: const Key('allocation-person-field'),
-                      controller: _person,
+                      initialValue: _personId,
+                      isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Person'),
-                      validator: (value) =>
-                          value == null || value.trim().isEmpty
-                          ? 'Required'
-                          : null,
+                      items: [
+                        for (final p in widget.people)
+                          DropdownMenuItem(
+                            value: p.id,
+                            child: Text(
+                              p.costRate <= 0 ? '${p.name} · no cost rate' : p.name,
+                            ),
+                          ),
+                      ],
+                      validator: (value) => value == null ? 'Required' : null,
+                      onChanged: (value) {
+                        final person = widget.people
+                            .where((p) => p.id == value)
+                            .firstOrNull;
+                        setState(() {
+                          _personId = value;
+                          if (person != null && _role.text.trim().isEmpty) {
+                            _role.text = person.jobTitle;
+                          }
+                        });
+                      },
                     ),
                   ),
                   const SizedBox(width: 12),

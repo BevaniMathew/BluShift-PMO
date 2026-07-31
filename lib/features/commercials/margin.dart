@@ -44,7 +44,7 @@ double projectCost({
 }) {
   var total = 0.0;
   for (final a in allocations) {
-    final rate = people.byName(a.person)?.costRate ?? 0;
+    final rate = people.byIdOrName(a.personId, a.person)?.costRate ?? 0;
     total += allocationHours(a, schedule) * rate;
   }
   return total;

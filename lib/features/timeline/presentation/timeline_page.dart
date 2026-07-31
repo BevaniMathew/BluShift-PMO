@@ -6,6 +6,7 @@ import 'package:project_planner/features/commercials/commercials_view.dart';
 import 'package:project_planner/features/commercials/margin.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
+import 'package:project_planner/features/projects/domain/project_rollup.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
 import 'package:project_planner/core/format.dart';
 import 'package:project_planner/features/projects/presentation/project_overview_view.dart';
@@ -391,19 +392,40 @@ class _TimelinePageState extends State<TimelinePage> {
       people: widget.peopleRepository.getPeople(),
       onOpenTask: _openTask,
       onResolvePending: _resolvePending,
-      onStatusChanged: _changeStatus,
+      onCardMoved: _changeStatus,
     );
   }
 
-  /// Move a task between Kanban columns: update its workflow status (kept
-  /// separate from health), persisting a matching progress bookend.
-  void _changeStatus(PlanTask task, TaskExecutionStatus status) {
+  /// Move a task between Kanban columns. Dragging to Done records completion
+  /// **on plan** (actual end = committed end), keeping the board and timeline
+  /// in sync without triggering a schedule decision — an on-plan finish moves
+  /// nothing downstream. Finishing off-plan is done from the task card, which
+  /// opens the shift/hold resolution. Dragging back out of Done clears the
+  /// recorded completion. Health carries the Blocked-column flag.
+  void _changeStatus(
+    PlanTask task,
+    TaskExecutionStatus status,
+    TaskHealth health,
+  ) {
     final fresh = widget.repository
         .getTasks(_project.id)
         .firstWhere((t) => t.id == task.id, orElse: () => task);
-    var updated = fresh.copyWith(executionStatus: status);
+    var updated = fresh.copyWith(executionStatus: status, health: health);
     if (status == TaskExecutionStatus.done) {
-      updated = updated.copyWith(percentComplete: 100);
+      final committedEnd =
+          _calculate().tasks[fresh.id]?.end ?? fresh.baselineEndDate;
+      updated = updated.copyWith(
+        percentComplete: 100,
+        actualEndDate: committedEnd,
+      );
+    } else if (fresh.executionStatus == TaskExecutionStatus.done) {
+      // Leaving Done clears the recorded completion.
+      updated = updated.copyWith(
+        percentComplete: status == TaskExecutionStatus.notStarted ? 0 : 90,
+        clearActualEnd: true,
+        clearEffectiveEnd: true,
+        awaitingDecision: false,
+      );
     } else if (status == TaskExecutionStatus.notStarted) {
       updated = updated.copyWith(percentComplete: 0);
     }
@@ -549,6 +571,31 @@ class _TimelinePageState extends State<TimelinePage> {
           proposedProjectEnd: structuralSchedule.projectEnd,
         );
         if (!confirmed || !mounted) return;
+        // Persist the structural revision now so it survives even if the
+        // following completion step is cancelled, and record it (expandable)
+        // in the Change Log.
+        widget.repository.saveTask(updated.copyWith(clearActualEnd: true));
+        widget.repository.addScheduleChange(
+          ScheduleChange(
+            id: 'revision-${DateTime.now().microsecondsSinceEpoch}',
+            projectId: _project.id,
+            triggerTaskId: task.id,
+            triggerTaskName: task.name,
+            detectedAt: DateTime.now(),
+            plannedEnd: currentTask.end,
+            actualEnd: currentTask.end,
+            oldProjectEnd: currentSchedule.projectEnd,
+            proposedProjectEnd: structuralSchedule.projectEnd,
+            appliedProjectEnd: structuralSchedule.projectEnd,
+            decision: ScheduleDecision.confirmed,
+            items: revisionItems,
+            isRevision: true,
+          ),
+        );
+        _project = _project.copyWith(
+          plannedEndDate: structuralSchedule.projectEnd,
+        );
+        widget.projectRepository.saveProject(_project);
       }
       currentSchedule = structuralSchedule;
       currentTask = structuralSchedule.tasks[task.id]!;
@@ -692,6 +739,14 @@ class _TimelinePageState extends State<TimelinePage> {
         widget.repository.movePhase(phaseId: phase.id, direction: 1);
         setState(() {});
       case 'delete':
+        // A phase only deletes when empty, so warn before we even try —
+        // then surface why if it can't.
+        final ok = await _confirmDelete(
+          title: 'Delete phase?',
+          body: 'This permanently removes “${phase.name}”. '
+              'It only deletes once its tasks have been moved or removed.',
+        );
+        if (!ok || !mounted) return;
         final deleted = widget.repository.deletePhase(phase.id);
         if (!deleted && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -704,7 +759,7 @@ class _TimelinePageState extends State<TimelinePage> {
     }
   }
 
-  void _taskAction(PlanTask task, String action) {
+  Future<void> _taskAction(PlanTask task, String action) async {
     switch (action) {
       case 'edit':
         _openTask(task);
@@ -715,9 +770,45 @@ class _TimelinePageState extends State<TimelinePage> {
         widget.repository.moveTask(taskId: task.id, direction: 1);
         setState(() {});
       case 'delete':
+        final baselined = _project.status != ProjectStatus.planning;
+        final ok = await _confirmDelete(
+          title: 'Delete task?',
+          body: baselined
+              ? 'This permanently removes “${task.name}” from the committed '
+                    'plan and strips it from any dependencies. It is not '
+                    'recorded as a plan revision.'
+              : 'This permanently removes “${task.name}” and strips it from '
+                    'any dependencies.',
+        );
+        if (!ok || !mounted) return;
         widget.repository.deleteTask(task.id);
         setState(() {});
     }
+  }
+
+  Future<bool> _confirmDelete({
+    required String title,
+    required String body,
+  }) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: SizedBox(width: 440, child: Text(body)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: BluShift.red),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
   }
 
   void _togglePhase(String phaseId) {
@@ -900,6 +991,14 @@ class _TimelinePageState extends State<TimelinePage> {
                         ? ProjectOverviewView(
                             project: _project,
                             taskCount: tasks.length,
+                            rollup: rollupFor(
+                              project: _project,
+                              tasks: tasks,
+                              today: DateTime.now(),
+                              changes: widget.repository.getScheduleChanges(
+                                _project.id,
+                              ),
+                            ),
                             onOpenPlan: () =>
                                 setState(() => _selectedView = 'timeline'),
                             onOpenRecipe: () =>
@@ -941,6 +1040,7 @@ class _TimelinePageState extends State<TimelinePage> {
                               _project.id,
                             ),
                             schedule: schedule,
+                            people: widget.peopleRepository,
                             onSave: (allocation) {
                               widget.repository.saveAllocation(allocation);
                               setState(() {});
@@ -1236,16 +1336,34 @@ class _ChangeLogView extends StatelessWidget {
     return Card(
       child: ExpansionTile(
         leading: CircleAvatar(
-          backgroundColor: confirmed ? BluShift.greenBg : BluShift.amberBg,
+          backgroundColor: change.isRevision
+              ? BluShift.purpleBg
+              : confirmed
+              ? BluShift.greenBg
+              : BluShift.amberBg,
           child: Icon(
-            confirmed ? Icons.check : Icons.warning_amber_rounded,
-            color: confirmed ? BluShift.green : BluShift.amber,
+            change.isRevision
+                ? Icons.edit_calendar_outlined
+                : confirmed
+                ? Icons.check
+                : Icons.warning_amber_rounded,
+            color: change.isRevision
+                ? BluShift.purple
+                : confirmed
+                ? BluShift.green
+                : BluShift.amber,
           ),
         ),
-        title: Text(change.triggerTaskName),
+        title: Text(
+          change.isRevision
+              ? 'Plan revision · ${change.triggerTaskName}'
+              : change.triggerTaskName,
+        ),
         subtitle: Text(
-          '${confirmed ? 'Shifted' : 'Held'} · '
-          '${formatDate(change.plannedEnd)} → ${formatDate(change.actualEnd)}',
+          change.isRevision
+              ? 'Revised ${change.items.length} task date(s)'
+              : '${confirmed ? 'Shifted' : 'Held'} · '
+                    '${formatDate(change.plannedEnd)} → ${formatDate(change.actualEnd)}',
         ),
         trailing: Text(
           change.appliedProjectEnd == null

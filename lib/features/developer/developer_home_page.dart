@@ -253,11 +253,16 @@ class _DeveloperHomePageState extends State<DeveloperHomePage> {
     );
   }
 
+  bool _isBlocked(PlanTask t) =>
+      t.health == TaskHealth.blocked &&
+      t.executionStatus != TaskExecutionStatus.done;
+
   Widget _kanban(List<_Assigned> assigned) {
-    final columns = <(String, TaskExecutionStatus, Color)>[
-      ('To do', TaskExecutionStatus.notStarted, BluShift.muted),
-      ('In progress', TaskExecutionStatus.inProgress, BluShift.blue),
-      ('Done', TaskExecutionStatus.done, BluShift.green),
+    final columns = <({String label, TaskExecutionStatus? status, bool blocked, Color color})>[
+      (label: 'To do', status: TaskExecutionStatus.notStarted, blocked: false, color: BluShift.muted),
+      (label: 'In progress', status: TaskExecutionStatus.inProgress, blocked: false, color: BluShift.blue),
+      (label: 'Blocked', status: null, blocked: true, color: BluShift.red),
+      (label: 'Done', status: TaskExecutionStatus.done, blocked: false, color: BluShift.green),
     ];
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -268,14 +273,19 @@ class _DeveloperHomePageState extends State<DeveloperHomePage> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final (label, status, color) in columns)
+            for (final column in columns)
               _DevColumn(
-                label: label,
-                color: color,
+                label: column.label,
+                color: column.color,
                 items: assigned
-                    .where((a) => a.$2.executionStatus == status)
+                    .where(
+                      (a) => column.blocked
+                          ? _isBlocked(a.$2)
+                          : !_isBlocked(a.$2) &&
+                                a.$2.executionStatus == column.status,
+                    )
                     .toList(),
-                onAccept: (a) => _changeStatus(a, status),
+                onAccept: (a) => _moveCard(a, column.status, column.blocked),
                 onOpen: _openCard,
               ),
           ],
@@ -284,12 +294,47 @@ class _DeveloperHomePageState extends State<DeveloperHomePage> {
     );
   }
 
-  void _changeStatus(_Assigned a, TaskExecutionStatus status) {
+  /// Drag between columns. Dragging to Done records completion **on plan**
+  /// (actual end = committed end) so the board and timeline stay in sync
+  /// without moving anyone else's dates. Finishing early or late is an off-plan
+  /// completion the developer must make from the card, which raises a pending
+  /// PM decision — a drag never does that silently. Dropping on Blocked flags
+  /// the card blocked; dropping elsewhere clears the block.
+  void _moveCard(_Assigned a, TaskExecutionStatus? columnStatus, bool blocked) {
     final task = a.$2;
-    if (task.executionStatus == status) return;
-    var updated = task.copyWith(executionStatus: status);
+    if (blocked) {
+      if (_isBlocked(task)) return;
+      widget.planRepository.saveTask(
+        task.copyWith(
+          health: TaskHealth.blocked,
+          executionStatus: task.executionStatus == TaskExecutionStatus.done
+              ? TaskExecutionStatus.inProgress
+              : task.executionStatus,
+        ),
+      );
+      setState(() {});
+      return;
+    }
+    final status = columnStatus!;
+    final health = task.health == TaskHealth.blocked
+        ? TaskHealth.onTrack
+        : task.health;
+    if (task.executionStatus == status && task.health == health) return;
+    var updated = task.copyWith(executionStatus: status, health: health);
     if (status == TaskExecutionStatus.done) {
-      updated = updated.copyWith(percentComplete: 100);
+      final committedEnd = a.$3?.end ?? task.baselineEndDate;
+      updated = updated.copyWith(
+        percentComplete: 100,
+        actualEndDate: committedEnd,
+      );
+    } else if (task.executionStatus == TaskExecutionStatus.done) {
+      // Leaving Done clears the completion so nothing is left half-finalised.
+      updated = updated.copyWith(
+        percentComplete: status == TaskExecutionStatus.notStarted ? 0 : 90,
+        clearActualEnd: true,
+        clearEffectiveEnd: true,
+        awaitingDecision: false,
+      );
     } else if (status == TaskExecutionStatus.notStarted) {
       updated = updated.copyWith(percentComplete: 0);
     }

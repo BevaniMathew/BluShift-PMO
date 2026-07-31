@@ -121,6 +121,18 @@ class PeopleRepository {
     return matches.isEmpty ? null : matches.first;
   }
 
+  /// Resolve the person an allocation refers to: by stable [id] first, falling
+  /// back to [name] for legacy allocations captured before ids were stored.
+  /// This is the single link that drives cost, margin and capacity, so it must
+  /// not silently miss.
+  Person? byIdOrName(String? id, String name) {
+    if (id != null) {
+      final match = byId(id);
+      if (match != null) return match;
+    }
+    return byName(name);
+  }
+
   Person addPerson({required String name, String role = ''}) {
     final trimmed = name.trim();
     final existing = byName(trimmed);

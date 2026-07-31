@@ -33,6 +33,7 @@ class ScheduleChange {
     required this.decision,
     required this.items,
     this.note,
+    this.isRevision = false,
   });
 
   final String id;
@@ -48,4 +49,8 @@ class ScheduleChange {
   final ScheduleDecision decision;
   final List<ScheduleChangeItem> items;
   final String? note;
+
+  /// True when this entry records a PM plan revision (structure/dependency
+  /// change) rather than an actual-completion shift/hold decision.
+  final bool isRevision;
 }

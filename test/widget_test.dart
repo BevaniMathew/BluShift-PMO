@@ -15,10 +15,15 @@ void _useDesktopSurface(WidgetTester tester) {
 /// Open the seeded "Website Relaunch" project from the dashboard's project
 /// board (now the bottom half of the dashboard).
 Future<void> _openWebsiteRelaunch(WidgetTester tester) async {
-  final project = find.text('Website Relaunch').first;
-  await tester.ensureVisible(project);
-  await tester.pumpAndSettle();
-  await tester.tap(project);
+  // The dashboard's project board sits below the charts and the
+  // "Needs attention" section in a lazily-built ListView, so scroll it in.
+  final project = find.text('Website Relaunch');
+  final list = find.byKey(const Key('dashboard-scroll'));
+  for (var i = 0; i < 10 && project.evaluate().isEmpty; i++) {
+    await tester.drag(list, const Offset(0, -300));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(project.first);
   await tester.pumpAndSettle();
 }
 
@@ -235,5 +240,102 @@ void main() {
 
     expect(find.text('Margin & burn-down'), findsOneWidget);
     expect(find.text('SALE PRICE'), findsOneWidget);
+  });
+
+  testWidgets('deleting a task on an active project asks for confirmation', (
+    tester,
+  ) async {
+    _useDesktopSurface(tester);
+    await tester.pumpWidget(const ProjectPlannerApp());
+    await _openWebsiteRelaunch(tester);
+    await tester.tap(find.text('Timeline'));
+    await tester.pumpAndSettle();
+
+    // Open the first task's action menu and choose Delete.
+    await tester.tap(find.byTooltip('Task actions').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete').last);
+    await tester.pumpAndSettle();
+
+    // A confirmation guards the destructive delete, and on a baselined
+    // (active) project it warns the change is not tracked as a revision.
+    expect(find.text('Delete task?'), findsOneWidget);
+    expect(find.textContaining('not recorded as a plan revision'), findsOneWidget);
+
+    // Cancelling leaves everything intact.
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete task?'), findsNothing);
+  });
+
+  testWidgets('Delivery Kanban has a Blocked column', (tester) async {
+    _useDesktopSurface(tester);
+    await tester.pumpWidget(const ProjectPlannerApp());
+    await _openWebsiteRelaunch(tester);
+    await tester.tap(find.text('Delivery').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('BLOCKED'), findsOneWidget);
+    expect(find.text('DONE'), findsOneWidget);
+  });
+
+  testWidgets('dashboard surfaces cross-project needs-attention', (
+    tester,
+  ) async {
+    _useDesktopSurface(tester);
+    await tester.pumpWidget(const ProjectPlannerApp());
+
+    final heading = find.text('NEEDS ATTENTION');
+    final list = find.byKey(const Key('dashboard-scroll'));
+    for (var i = 0; i < 10 && heading.evaluate().isEmpty; i++) {
+      await tester.drag(list, const Offset(0, -300));
+      await tester.pumpAndSettle();
+    }
+    expect(heading, findsOneWidget);
+    // The seeded portfolio includes blocked work, so a blocked pill is shown.
+    expect(find.textContaining('BLOCKED'), findsWidgets);
+  });
+
+  testWidgets('allocation board shows weekly totals', (tester) async {
+    _useDesktopSurface(tester);
+    await tester.pumpWidget(const ProjectPlannerApp());
+    await _openWebsiteRelaunch(tester);
+
+    await tester.tap(find.text('Allocation'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Week\ntotal'), findsWidgets);
+  });
+
+  testWidgets('dragging a Kanban card to Done records completion on plan', (
+    tester,
+  ) async {
+    _useDesktopSurface(tester);
+    await tester.pumpWidget(const ProjectPlannerApp());
+    await _openWebsiteRelaunch(tester);
+    await tester.tap(find.text('Delivery').first);
+    await tester.pumpAndSettle();
+
+    // UAT starts in "To do". Drag it onto the Done column.
+    final card = find.byKey(const ValueKey('uat'));
+    expect(card, findsOneWidget);
+    final gesture = await tester.startGesture(tester.getCenter(card));
+    await tester.pump(const Duration(milliseconds: 120));
+    await gesture.moveTo(tester.getCenter(find.text('DONE')));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    // Reopening the card shows a recorded actual end — not "Not completed",
+    // as it was when drag-to-Done skipped completion entirely.
+    await tester.tap(find.byKey(const ValueKey('uat')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('active-actual-end-field')),
+        matching: find.text('Not completed'),
+      ),
+      findsNothing,
+    );
   });
 }

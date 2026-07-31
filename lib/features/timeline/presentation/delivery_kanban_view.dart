@@ -8,10 +8,32 @@ import 'package:project_planner/features/timeline/domain/plan_task.dart';
 import 'package:project_planner/features/timeline/domain/task_allocation.dart';
 import 'package:scheduling_engine/scheduling_engine.dart';
 
-/// The Delivery section: a Kanban of timeline tasks in workflow-status columns
-/// (To do / In progress / Done), with phase and person filters. Task health
-/// (on track / at risk / blocked) shows as a badge, kept separate from status.
-/// Cards are drag-and-droppable between columns to change their status.
+/// The Delivery section: a Kanban of timeline tasks in columns
+/// (To do / In progress / Blocked / Done), with phase and person filters.
+/// Blocked is its own column, driven by task health; the remaining columns are
+/// workflow status. Cards are drag-and-droppable between columns.
+/// One Kanban column. [blocked] columns are health-driven and have no status.
+class _ColumnSpec {
+  const _ColumnSpec(this.label, this.color, {this.status, this.blocked = false});
+
+  final String label;
+  final Color color;
+  final TaskExecutionStatus? status;
+  final bool blocked;
+}
+
+/// To do / In progress / Blocked / Done — the fixed column set.
+const _kanbanColumns = <_ColumnSpec>[
+  _ColumnSpec('To do', BluShift.muted, status: TaskExecutionStatus.notStarted),
+  _ColumnSpec(
+    'In progress',
+    BluShift.blue,
+    status: TaskExecutionStatus.inProgress,
+  ),
+  _ColumnSpec('Blocked', BluShift.red, blocked: true),
+  _ColumnSpec('Done', BluShift.green, status: TaskExecutionStatus.done),
+];
+
 class DeliveryKanbanView extends StatefulWidget {
   const DeliveryKanbanView({
     super.key,
@@ -23,7 +45,7 @@ class DeliveryKanbanView extends StatefulWidget {
     required this.people,
     required this.onOpenTask,
     required this.onResolvePending,
-    required this.onStatusChanged,
+    required this.onCardMoved,
     this.title = 'Delivery board',
     this.eyebrow = 'DELIVERY',
   });
@@ -37,8 +59,10 @@ class DeliveryKanbanView extends StatefulWidget {
   final ValueChanged<PlanTask> onOpenTask;
   final ValueChanged<PlanTask> onResolvePending;
 
-  /// Called when a card is dragged to a different status column.
-  final void Function(PlanTask task, TaskExecutionStatus status) onStatusChanged;
+  /// Called when a card is dragged to a different column, carrying the target
+  /// execution status and health that column implies.
+  final void Function(PlanTask task, TaskExecutionStatus status, TaskHealth health)
+  onCardMoved;
   final String title;
   final String eyebrow;
 
@@ -50,8 +74,11 @@ class _DeliveryKanbanViewState extends State<DeliveryKanbanView> {
   String? _phaseId;
   String? _person;
 
+  /// The people actually allocated to a task — the ones carrying hours and
+  /// cost. The legacy [PlanTask.owner] label is intentionally excluded so a
+  /// board avatar always corresponds to a real allocation.
   List<String> _assignees(PlanTask t) {
-    final names = <String>{if (t.owner.isNotEmpty) t.owner};
+    final names = <String>{};
     for (final a in widget.allocations) {
       if (a.taskId == t.id) names.add(a.person);
     }
@@ -62,6 +89,36 @@ class _DeliveryKanbanViewState extends State<DeliveryKanbanView> {
     if (_phaseId != null && t.phaseId != _phaseId) return false;
     if (_person != null && !_assignees(t).contains(_person)) return false;
     return true;
+  }
+
+  bool _isBlocked(PlanTask t) =>
+      t.health == TaskHealth.blocked &&
+      t.executionStatus != TaskExecutionStatus.done;
+
+  _ColumnSpec _columnOf(PlanTask t) {
+    if (_isBlocked(t)) return _kanbanColumns.firstWhere((c) => c.blocked);
+    return _kanbanColumns.firstWhere(
+      (c) => !c.blocked && c.status == t.executionStatus,
+    );
+  }
+
+  /// Apply a drag onto [column]: dropping on Blocked flags the card blocked
+  /// (keeping its status); dropping on any other column unblocks it and sets
+  /// that column's status.
+  void _moveTo(PlanTask task, _ColumnSpec column) {
+    if (column.blocked) {
+      if (_isBlocked(task)) return;
+      final status = task.executionStatus == TaskExecutionStatus.done
+          ? TaskExecutionStatus.inProgress
+          : task.executionStatus;
+      widget.onCardMoved(task, status, TaskHealth.blocked);
+      return;
+    }
+    final health = task.health == TaskHealth.blocked
+        ? TaskHealth.onTrack
+        : task.health;
+    if (task.executionStatus == column.status && task.health == health) return;
+    widget.onCardMoved(task, column.status!, health);
   }
 
   @override
@@ -82,13 +139,6 @@ class _DeliveryKanbanViewState extends State<DeliveryKanbanView> {
         .where((t) => !parentIds.contains(t.id) && _matches(t))
         .toList();
     final pending = widget.tasks.where((t) => t.awaitingDecision).toList();
-
-    // Columns are driven by workflow status only; health is a card badge.
-    final columns = <(String, TaskExecutionStatus, Color)>[
-      ('To do', TaskExecutionStatus.notStarted, BluShift.muted),
-      ('In progress', TaskExecutionStatus.inProgress, BluShift.blue),
-      ('Done', TaskExecutionStatus.done, BluShift.green),
-    ];
 
     final personNames = <String>{};
     for (final t in widget.tasks) {
@@ -148,18 +198,14 @@ class _DeliveryKanbanViewState extends State<DeliveryKanbanView> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final (label, status, color) in columns)
+                  for (final column in _kanbanColumns)
                     _Column(
-                      label: label,
-                      color: color,
-                      onAcceptTask: (task) {
-                        if (task.executionStatus != status) {
-                          widget.onStatusChanged(task, status);
-                        }
-                      },
+                      label: column.label,
+                      color: column.color,
+                      onAcceptTask: (task) => _moveTo(task, column),
                       cards: [
                         for (final t
-                            in board.where((t) => t.executionStatus == status))
+                            in board.where((t) => _columnOf(t) == column))
                           _Card(
                             key: ValueKey(t.id),
                             task: t,

@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
 import 'package:project_planner/features/recipe/domain/delivery_recipe.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
+import 'package:project_planner/features/projects/domain/project_rollup.dart';
 
 class ProjectOverviewView extends StatelessWidget {
   const ProjectOverviewView({
     super.key,
     required this.project,
     required this.taskCount,
+    required this.rollup,
     required this.onOpenPlan,
     required this.onOpenRecipe,
     required this.onOpenDelivery,
@@ -15,6 +17,7 @@ class ProjectOverviewView extends StatelessWidget {
 
   final Project project;
   final int taskCount;
+  final ProjectRollup rollup;
   final VoidCallback onOpenPlan;
   final VoidCallback onOpenRecipe;
   final VoidCallback onOpenDelivery;
@@ -22,6 +25,13 @@ class ProjectOverviewView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final planning = project.status == ProjectStatus.planning;
+    final sprintBased = project.isSprintBased;
+    final gateStage = currentGateStage(project);
+    final gatesCleared =
+        !sprintBased &&
+        project.selectedStageNumbers.isNotEmpty &&
+        gateStage == null;
+    final complete = project.status == ProjectStatus.complete;
     return ListView(
       children: [
         Wrap(
@@ -46,12 +56,22 @@ class ProjectOverviewView extends StatelessWidget {
               ],
             ),
             FilledButton.icon(
-              onPressed: planning ? onOpenPlan : onOpenRecipe,
+              onPressed: planning
+                  ? onOpenPlan
+                  : (sprintBased ? onOpenDelivery : onOpenRecipe),
               icon: Icon(
-                planning ? Icons.view_timeline_outlined : Icons.fact_check,
+                planning
+                    ? Icons.view_timeline_outlined
+                    : (sprintBased ? Icons.view_kanban_outlined : Icons.fact_check),
               ),
               label: Text(
-                planning ? 'Build baseline plan' : 'Review current gate',
+                planning
+                    ? 'Build baseline plan'
+                    : (sprintBased
+                          ? 'Manage delivery'
+                          : (gatesCleared
+                                ? 'Review gates'
+                                : 'Review current gate')),
               ),
             ),
           ],
@@ -67,13 +87,13 @@ class ProjectOverviewView extends StatelessWidget {
           children: [
             _MetricCard(
               label: 'Project health',
-              value: planning ? 'Planning' : 'On track',
-              icon: planning ? Icons.pending_outlined : Icons.check_circle,
-              color: planning ? BluShift.purple : BluShift.green,
+              value: rollup.health.label,
+              icon: _healthIcon(rollup.health),
+              color: _healthColor(rollup.health),
             ),
             _MetricCard(
               label: 'Overall progress',
-              value: '${project.progress}%',
+              value: '${rollup.progress}%',
               icon: Icons.donut_large,
               color: BluShift.blue,
             ),
@@ -83,10 +103,12 @@ class ProjectOverviewView extends StatelessWidget {
               icon: Icons.task_alt,
               color: BluShift.navy,
             ),
-            const _MetricCard(
-              label: 'Current gate',
-              value: 'Gate 1',
-              icon: Icons.flag_outlined,
+            _MetricCard(
+              label: sprintBased ? 'Sprints' : 'Current gate',
+              value: gateLabel(project),
+              icon: sprintBased
+                  ? Icons.directions_run_outlined
+                  : Icons.flag_outlined,
               color: BluShift.amber,
             ),
           ],
@@ -105,9 +127,9 @@ class ProjectOverviewView extends StatelessWidget {
                 const SizedBox(height: 16),
                 _WorkflowStep(
                   number: 1,
-                  title: 'Project details & stakeholders',
+                  title: 'Project & client details',
                   subtitle:
-                      'Core details captured. Stakeholder register is ready in project files.',
+                      'Client, engagement type, schedule and team captured at setup.',
                   status: 'Complete',
                   complete: true,
                 ),
@@ -117,7 +139,9 @@ class ProjectOverviewView extends StatelessWidget {
                   subtitle: taskCount == 0
                       ? 'Add tasks, dependencies, allocations and dates.'
                       : '$taskCount tasks ready for review and baseline.',
-                  status: planning ? 'In progress' : 'Complete',
+                  status: planning
+                      ? (taskCount == 0 ? 'To do' : 'In progress')
+                      : 'Complete',
                   complete: !planning,
                   onTap: onOpenPlan,
                 ),
@@ -126,20 +150,45 @@ class ProjectOverviewView extends StatelessWidget {
                   title: 'Manage delivery',
                   subtitle:
                       'Assign task cards and keep progress, health and conversations current.',
-                  status: planning ? 'Locked' : 'Available',
-                  complete: false,
-                  onTap: planning ? null : onOpenDelivery,
+                  status: complete
+                      ? 'Complete'
+                      : planning
+                      ? 'Available'
+                      : (rollup.progress > 0 ? 'In progress' : 'Available'),
+                  complete: complete || rollup.progress >= 100,
+                  onTap: onOpenDelivery,
                 ),
-                _WorkflowStep(
-                  number: 4,
-                  title: 'Stage gates & assurance',
-                  subtitle:
-                      '${deliveryRecipe.length} gates with deliverables, internal and client checklists.',
-                  status: 'Ready',
-                  complete: false,
-                  onTap: onOpenRecipe,
-                  last: true,
-                ),
+                if (sprintBased)
+                  _WorkflowStep(
+                    number: 4,
+                    title: 'Sprint delivery',
+                    subtitle:
+                        '${project.sprintCount ?? 0} sprints of '
+                        '${project.featuresPerSprint ?? 0} features on the board.',
+                    status: complete ? 'Complete' : 'In progress',
+                    complete: complete,
+                    onTap: onOpenDelivery,
+                    last: true,
+                  )
+                else
+                  _WorkflowStep(
+                    number: 4,
+                    title: 'Stage gates & assurance',
+                    subtitle: gatesCleared
+                        ? 'All ${project.selectedStageNumbers.length} gates cleared.'
+                        : gateStage == null
+                        ? '${deliveryRecipe.length} gates with deliverables and checklists.'
+                        : 'Current gate: Stage $gateStage — '
+                              '${stageByNumber(gateStage).name}.',
+                    status: gatesCleared
+                        ? 'Complete'
+                        : gateStage == null
+                        ? 'Ready'
+                        : 'Gate $gateStage',
+                    complete: gatesCleared,
+                    onTap: onOpenRecipe,
+                    last: true,
+                  ),
               ],
             ),
           ),
@@ -185,6 +234,22 @@ class ProjectOverviewView extends StatelessWidget {
     );
   }
 }
+
+IconData _healthIcon(ProjectHealthLevel health) => switch (health) {
+  ProjectHealthLevel.planning => Icons.pending_outlined,
+  ProjectHealthLevel.onTrack => Icons.check_circle,
+  ProjectHealthLevel.atRisk => Icons.warning_amber_rounded,
+  ProjectHealthLevel.blocked => Icons.block,
+  ProjectHealthLevel.complete => Icons.verified_outlined,
+};
+
+Color _healthColor(ProjectHealthLevel health) => switch (health) {
+  ProjectHealthLevel.planning => BluShift.purple,
+  ProjectHealthLevel.onTrack => BluShift.green,
+  ProjectHealthLevel.atRisk => BluShift.amber,
+  ProjectHealthLevel.blocked => BluShift.red,
+  ProjectHealthLevel.complete => BluShift.blue,
+};
 
 class _MetricCard extends StatelessWidget {
   const _MetricCard({

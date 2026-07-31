@@ -744,6 +744,7 @@ Map<String, dynamic> _changeToMap(ScheduleChange value) => {
   'appliedProjectEnd': _timestamp(value.appliedProjectEnd),
   'decision': value.decision.name,
   'note': value.note,
+  'isRevision': value.isRevision,
   'items': value.items
       .map(
         (item) => {
@@ -775,6 +776,7 @@ ScheduleChange _changeFromMap(
   appliedProjectEnd: _date(map['appliedProjectEnd']),
   decision: ScheduleDecision.values.byName(map['decision'] as String),
   note: map['note'] as String? ?? '',
+  isRevision: map['isRevision'] as bool? ?? false,
   items: [
     for (final raw in map['items'] as List? ?? const [])
       ScheduleChangeItem(

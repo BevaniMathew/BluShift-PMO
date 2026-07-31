@@ -6,6 +6,7 @@ import 'package:project_planner/features/commercials/margin.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
+import 'package:project_planner/features/projects/domain/project_rollup.dart';
 import 'package:project_planner/features/timeline/domain/project_plan_repository.dart';
 import 'package:scheduling_engine/scheduling_engine.dart';
 
@@ -63,21 +64,30 @@ class DashboardView extends StatelessWidget {
     final active = projects
         .where((p) => p.status == ProjectStatus.active)
         .toList();
+    final today = DateTime.now();
 
     var totalSale = 0.0;
     var totalCost = 0.0;
     final progressBars = <_ProgressBar>[];
+    final rollups = <String, ProjectRollup>{};
 
     for (final project in projects) {
       final schedule = _scheduleFor(project.id);
       final margin = _marginOf(project, schedule);
       totalSale += margin.sale;
       totalCost += margin.cost;
+      final rollup = rollupFor(
+        project: project,
+        tasks: planRepository.getTasks(project.id),
+        today: today,
+        changes: planRepository.getScheduleChanges(project.id),
+      );
+      rollups[project.id] = rollup;
       if (project.status != ProjectStatus.complete) {
         progressBars.add(
           _ProgressBar(
             label: project.code ?? project.name.split(' ').first,
-            value: project.progress.toDouble(),
+            value: rollup.progress.toDouble(),
           ),
         );
       }
@@ -85,12 +95,14 @@ class DashboardView extends StatelessWidget {
 
     final avgProgress = active.isEmpty
         ? 0
-        : (active.fold<int>(0, (s, p) => s + p.progress) / active.length)
+        : (active.fold<int>(0, (s, p) => s + (rollups[p.id]?.progress ?? 0)) /
+                  active.length)
               .round();
     final totalMargin = totalSale - totalCost;
     final marginPct = totalSale <= 0 ? null : totalMargin / totalSale;
 
     return ListView(
+      key: const Key('dashboard-scroll'),
       children: [
         Text('PORTFOLIO', style: BluShift.sectionLabel),
         const SizedBox(height: 6),
@@ -136,8 +148,124 @@ class DashboardView extends StatelessWidget {
           },
         ),
         const SizedBox(height: 28),
-        _ProjectsBoard(projects: projects, onOpenProject: onOpenProject),
+        _NeedsAttention(
+          projects: projects,
+          rollups: rollups,
+          onOpenProject: onOpenProject,
+        ),
+        const SizedBox(height: 28),
+        _ProjectsBoard(
+          projects: projects,
+          rollups: rollups,
+          onOpenProject: onOpenProject,
+        ),
       ],
+    );
+  }
+}
+
+/// Cross-project "needs attention": every project with blocked, at-risk,
+/// overdue or pending-decision work, most urgent first. Each row drills into
+/// the project so a PM can act on it.
+class _NeedsAttention extends StatelessWidget {
+  const _NeedsAttention({
+    required this.projects,
+    required this.rollups,
+    required this.onOpenProject,
+  });
+
+  final List<Project> projects;
+  final Map<String, ProjectRollup> rollups;
+  final ValueChanged<Project> onOpenProject;
+
+  int _severity(ProjectRollup r) =>
+      r.blockedCount * 1000 +
+      r.overdueCount * 100 +
+      r.pendingDecisionCount * 10 +
+      r.atRiskCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final flagged =
+        projects
+            .where((p) => rollups[p.id]?.needsAttention ?? false)
+            .toList()
+          ..sort(
+            (a, b) => _severity(rollups[b.id]!).compareTo(
+              _severity(rollups[a.id]!),
+            ),
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('NEEDS ATTENTION', style: BluShift.sectionLabel),
+        const SizedBox(height: 10),
+        if (flagged.isEmpty)
+          Card(
+            child: const ListTile(
+              leading: Icon(Icons.check_circle_outline, color: BluShift.green),
+              title: Text('Nothing needs attention'),
+              subtitle: Text(
+                'No blocked, overdue, at-risk or pending items across the portfolio.',
+              ),
+            ),
+          )
+        else
+          for (final project in flagged)
+            _AttentionTile(
+              project: project,
+              rollup: rollups[project.id]!,
+              onTap: () => onOpenProject(project),
+            ),
+      ],
+    );
+  }
+}
+
+class _AttentionTile extends StatelessWidget {
+  const _AttentionTile({
+    required this.project,
+    required this.rollup,
+    required this.onTap,
+  });
+
+  final Project project;
+  final ProjectRollup rollup;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final reasons = <(String, Color)>[
+      if (rollup.blockedCount > 0)
+        ('${rollup.blockedCount} blocked', BluShift.red),
+      if (rollup.overdueCount > 0)
+        ('${rollup.overdueCount} overdue', BluShift.amber),
+      if (rollup.pendingDecisionCount > 0)
+        ('${rollup.pendingDecisionCount} pending decision', BluShift.purple),
+      if (rollup.atRiskCount > 0)
+        ('${rollup.atRiskCount} at risk', BluShift.amber),
+    ];
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: ListTile(
+        onTap: onTap,
+        leading: const Icon(Icons.error_outline, color: BluShift.amber),
+        title: Text(
+          project.name,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(project.client),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (label, color) in reasons) ...[
+              _Pill(label: label, color: color),
+              const SizedBox(width: 6),
+            ],
+            const Icon(Icons.chevron_right, color: BluShift.muted),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -145,9 +273,14 @@ class DashboardView extends StatelessWidget {
 /// The filterable portfolio projects board that fills the bottom half of the
 /// dashboard, below the graphs.
 class _ProjectsBoard extends StatefulWidget {
-  const _ProjectsBoard({required this.projects, required this.onOpenProject});
+  const _ProjectsBoard({
+    required this.projects,
+    required this.rollups,
+    required this.onOpenProject,
+  });
 
   final List<Project> projects;
+  final Map<String, ProjectRollup> rollups;
   final ValueChanged<Project> onOpenProject;
 
   @override
@@ -198,6 +331,7 @@ class _ProjectsBoardState extends State<_ProjectsBoard> {
           for (final project in filtered)
             _ProjectBoardTile(
               project: project,
+              rollup: widget.rollups[project.id],
               onTap: () => widget.onOpenProject(project),
             ),
       ],
@@ -218,14 +352,22 @@ Color _statusColor(ProjectStatus status) => switch (status) {
 };
 
 class _ProjectBoardTile extends StatelessWidget {
-  const _ProjectBoardTile({required this.project, required this.onTap});
+  const _ProjectBoardTile({
+    required this.project,
+    required this.rollup,
+    required this.onTap,
+  });
 
   final Project project;
+  final ProjectRollup? rollup;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final color = _statusColor(project.status);
+    final progress = rollup?.progress ?? project.progress;
+    final unresolved = rollup?.unresolvedChangeCount ?? project.unresolvedChanges;
+    final blocked = rollup?.blockedCount ?? 0;
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
@@ -252,18 +394,21 @@ class _ProjectBoardTile extends StatelessWidget {
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
         subtitle: Text(
-          '${project.client} · ${project.progress}% complete'
+          '${project.client} · $progress% complete'
           '${project.targetEndDate == null ? '' : ' · target ${formatDate(project.targetEndDate!)}'}',
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (project.isLate) ...[
+            if (blocked > 0) ...[
+              _Pill(label: '$blocked blocked', color: BluShift.red),
+              const SizedBox(width: 6),
+            ] else if (project.isLate) ...[
               const _Pill(label: 'Past target', color: BluShift.amber),
               const SizedBox(width: 6),
-            ] else if (project.unresolvedChanges > 0) ...[
+            ] else if (unresolved > 0) ...[
               _Pill(
-                label: '${project.unresolvedChanges} unresolved',
+                label: '$unresolved unresolved',
                 color: BluShift.amber,
               ),
               const SizedBox(width: 6),

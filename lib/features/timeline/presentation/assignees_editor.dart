@@ -32,7 +32,10 @@ class AssigneesEditor extends StatefulWidget {
 
 class _AssigneesEditorState extends State<AssigneesEditor> {
   late List<TaskAllocation> _assignees;
-  String? _pendingPerson;
+
+  /// The picked person's stable id (not their name), so the allocation links to
+  /// a real Person and its cost rate can never be lost to a name mismatch.
+  String? _pendingPersonId;
   int _pendingHours = 8;
 
   @override
@@ -42,20 +45,22 @@ class _AssigneesEditorState extends State<AssigneesEditor> {
   }
 
   void _add() {
-    final name = _pendingPerson;
-    if (name == null) return;
-    final person = widget.people.where((p) => p.name == name).firstOrNull;
+    final id = _pendingPersonId;
+    if (id == null) return;
+    final person = widget.people.where((p) => p.id == id).firstOrNull;
+    if (person == null) return;
     final allocation = TaskAllocation(
       id: 'alloc-${DateTime.now().microsecondsSinceEpoch}',
       projectId: widget.projectId,
       taskId: widget.taskId,
-      person: name,
-      role: person?.jobTitle ?? '',
+      personId: person.id,
+      person: person.name,
+      role: person.jobTitle,
       hoursPerDay: _pendingHours.toDouble(),
     );
     setState(() {
       _assignees = [..._assignees, allocation];
-      _pendingPerson = null;
+      _pendingPersonId = null;
     });
     widget.onAssign(allocation);
   }
@@ -67,9 +72,14 @@ class _AssigneesEditorState extends State<AssigneesEditor> {
 
   @override
   Widget build(BuildContext context) {
+    final assignedIds = _assignees.map((a) => a.personId).whereType<String>().toSet();
     final assignedNames = _assignees.map((a) => a.person.toLowerCase()).toSet();
     final available = widget.people
-        .where((p) => !assignedNames.contains(p.name.toLowerCase()))
+        .where(
+          (p) =>
+              !assignedIds.contains(p.id) &&
+              !assignedNames.contains(p.name.toLowerCase()),
+        )
         .toList();
     return Container(
       padding: const EdgeInsets.all(14),
@@ -111,7 +121,7 @@ class _AssigneesEditorState extends State<AssigneesEditor> {
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     key: const Key('assignee-person-field'),
-                    initialValue: _pendingPerson,
+                    initialValue: _pendingPersonId,
                     isExpanded: true,
                     decoration: const InputDecoration(
                       isDense: true,
@@ -119,9 +129,14 @@ class _AssigneesEditorState extends State<AssigneesEditor> {
                     ),
                     items: [
                       for (final p in available)
-                        DropdownMenuItem(value: p.name, child: Text(p.name)),
+                        DropdownMenuItem(
+                          value: p.id,
+                          child: Text(
+                            p.costRate <= 0 ? '${p.name} · no cost rate' : p.name,
+                          ),
+                        ),
                     ],
-                    onChanged: (v) => setState(() => _pendingPerson = v),
+                    onChanged: (v) => setState(() => _pendingPersonId = v),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -135,7 +150,7 @@ class _AssigneesEditorState extends State<AssigneesEditor> {
                 const SizedBox(width: 10),
                 FilledButton(
                   key: const Key('add-assignee-button'),
-                  onPressed: _pendingPerson == null ? null : _add,
+                  onPressed: _pendingPersonId == null ? null : _add,
                   child: const Text('Add'),
                 ),
               ],
