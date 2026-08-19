@@ -67,6 +67,7 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
   final Set<int> _stages = {};
   final Set<String> _items = {};
   int _sprintLengthWeeks = 2;
+  int _sprintCount = 3;
   int _featuresPerSprint = 4;
 
   DeliveryModel get _model => _engagement.deliveryModel;
@@ -96,6 +97,7 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
       ..clear()
       ..addAll(recipe.enabledItemIds);
     _sprintLengthWeeks = recipe.sprintLengthWeeks;
+    _sprintCount = recipe.sprintCount;
     _featuresPerSprint = recipe.featuresPerSprint;
   }
 
@@ -159,6 +161,25 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
           if (_engagement == EngagementType.enhancementBucket &&
               _parentProjectId == null)
             'Select the original project this bucket enhances',
+        ];
+      case 1:
+        return [
+          if (_targetEndDate != null &&
+              !_targetEndDate!.isAfter(_startDate))
+            'Target end date must be after the start date',
+        ];
+      case 2:
+        return [
+          if (_budget.text.trim().isNotEmpty &&
+              double.tryParse(_budget.text.replaceAll(RegExp(r'[,\s]'), '')) ==
+                  null)
+            'Enter a valid sale price, or leave it blank',
+          if (_budgetedHours.text.trim().isNotEmpty &&
+              double.tryParse(
+                    _budgetedHours.text.replaceAll(RegExp(r'[,\s]'), ''),
+                  ) ==
+                  null)
+            'Enter valid budgeted hours, or leave it blank',
         ];
       case 3:
         return [
@@ -260,7 +281,7 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
       sprintLengthWeeks: _model == DeliveryModel.sprints
           ? _sprintLengthWeeks
           : null,
-      sprintCount: _model == DeliveryModel.sprints ? 3 : null,
+      sprintCount: _model == DeliveryModel.sprints ? _sprintCount : null,
       featuresPerSprint: _model == DeliveryModel.sprints
           ? _featuresPerSprint
           : null,
@@ -277,8 +298,8 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
         );
       }
     } else {
-      // Startup / enhancement projects: auto-create Sprint 1, 2, 3.
-      for (final window in _sprintWindows(count: 3)) {
+      // Startup / enhancement projects: auto-create the recipe's sprint count.
+      for (final window in _sprintWindows(count: _sprintCount)) {
         widget.planRepository.addPhase(
           projectId: id,
           name: window.$1,

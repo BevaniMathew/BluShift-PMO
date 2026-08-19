@@ -139,6 +139,7 @@ class _ProjectsPageState extends State<ProjectsPage> {
     planRepository: widget.planRepository,
     onOpenProject: _openProject,
     onCreateProject: _createProject,
+    currentPersonName: widget.currentPerson.name,
   );
 
   Widget _content() {

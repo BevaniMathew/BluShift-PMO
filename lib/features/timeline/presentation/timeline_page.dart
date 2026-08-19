@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:project_planner/core/shell/app_sidebar.dart';
 import 'package:project_planner/core/theme/app_theme.dart';
+import 'package:project_planner/features/recipe/domain/delivery_recipe.dart';
 import 'package:project_planner/features/recipe/presentation/recipe_view.dart';
 import 'package:project_planner/features/commercials/commercials_view.dart';
 import 'package:project_planner/features/commercials/margin.dart';
@@ -211,6 +212,14 @@ class _TimelinePageState extends State<TimelinePage> {
           ? null
           : () {
               widget.repository.deleteTask(task.id);
+              _logEvent(
+                EventKind.revision,
+                _project.status == ProjectStatus.planning
+                    ? 'Removed task from plan'
+                    : 'Removed task from committed plan',
+                taskName: task.name,
+                actor: widget.currentPersonName,
+              );
               setState(() {});
             },
     );
@@ -790,6 +799,12 @@ class _TimelinePageState extends State<TimelinePage> {
         );
         if (!ok || !mounted) return;
         widget.repository.deleteTask(task.id);
+        _logEvent(
+          EventKind.revision,
+          baselined ? 'Removed task from committed plan' : 'Removed task from plan',
+          taskName: task.name,
+          actor: widget.currentPersonName,
+        );
         setState(() {});
     }
   }
@@ -927,6 +942,15 @@ class _TimelinePageState extends State<TimelinePage> {
     complete ? completed.add(itemId) : completed.remove(itemId);
     _project = _project.copyWith(completedItemIds: completed.toList());
     widget.projectRepository.saveProject(_project);
+    // Assurance progress is part of the audit trail, so completing/reopening a
+    // gate item shows up in the Change Log like every other meaningful action.
+    final label = catalogItemById(itemId)?.label ?? itemId;
+    _logEvent(
+      complete ? EventKind.completed : EventKind.revision,
+      complete ? 'Assurance item completed' : 'Assurance item reopened',
+      taskName: label,
+      actor: widget.currentPersonName,
+    );
     setState(() {});
   }
 

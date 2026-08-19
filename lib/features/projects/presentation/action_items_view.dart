@@ -3,7 +3,9 @@ import 'package:project_planner/core/theme/app_theme.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
+import 'package:project_planner/features/timeline/domain/project_event.dart';
 import 'package:project_planner/features/timeline/domain/project_plan_repository.dart';
+import 'package:scheduling_engine/scheduling_engine.dart';
 
 /// Portfolio-wide action-items board: every project's leaf tasks in workflow
 /// status columns (To do / In progress / Done), filterable to one project.
@@ -15,12 +17,14 @@ class ActionItemsView extends StatefulWidget {
     required this.planRepository,
     required this.onOpenProject,
     required this.onCreateProject,
+    this.currentPersonName = 'Bevani',
   });
 
   final ProjectRepository projectRepository;
   final ProjectPlanRepository planRepository;
   final ValueChanged<Project> onOpenProject;
   final VoidCallback onCreateProject;
+  final String currentPersonName;
 
   @override
   State<ActionItemsView> createState() => _ActionItemsViewState();
@@ -52,16 +56,72 @@ class _ActionItemsViewState extends State<ActionItemsView> {
     return items;
   }
 
+  ScheduleResult? _scheduleFor(String projectId) {
+    try {
+      return const ScheduleCalculator().calculate(
+        widget.planRepository.getTasks(projectId).map(
+          (t) => ScheduleTaskInput(
+            id: t.id,
+            durationDays: t.durationDays,
+            manualStart: t.manualStartDate,
+            dependencyIds: t.dependencyTaskIds,
+            parentId: t.parentTaskId,
+            isMilestone: t.isMilestone,
+            effectiveEnd: t.effectiveEndDate,
+          ),
+        ),
+      );
+    } on ScheduleValidationException {
+      return null;
+    }
+  }
+
+  /// Mirrors the delivery board: dragging to Done records completion **on plan**
+  /// (actual end = committed end) so status, timeline and the change log stay in
+  /// sync, and dropping out of Done clears the completion. An off-plan finish is
+  /// still made from the task card, where it raises a PM decision.
   void _changeStatus(_Item item, TaskExecutionStatus status) {
-    if (item.task.executionStatus == status) return;
-    var updated = item.task.copyWith(executionStatus: status);
+    final task = item.task;
+    if (task.executionStatus == status) return;
+    var updated = task.copyWith(executionStatus: status);
     if (status == TaskExecutionStatus.done) {
-      updated = updated.copyWith(percentComplete: 100);
+      final committedEnd =
+          _scheduleFor(item.project.id)?.tasks[task.id]?.end ??
+          task.baselineEndDate;
+      updated = updated.copyWith(
+        percentComplete: 100,
+        actualEndDate: committedEnd,
+      );
+    } else if (task.executionStatus == TaskExecutionStatus.done) {
+      updated = updated.copyWith(
+        percentComplete: status == TaskExecutionStatus.notStarted ? 0 : 90,
+        clearActualEnd: true,
+        clearEffectiveEnd: true,
+        awaitingDecision: false,
+      );
     } else if (status == TaskExecutionStatus.notStarted) {
       updated = updated.copyWith(percentComplete: 0);
     }
     widget.planRepository.saveTask(updated);
+    if (status == TaskExecutionStatus.done &&
+        task.executionStatus != TaskExecutionStatus.done) {
+      _log(item.project.id, EventKind.completed, 'Completed', task.name);
+    }
     setState(() {});
+  }
+
+  void _log(String projectId, EventKind kind, String summary, String taskName) {
+    widget.planRepository.addEvent(
+      ProjectEvent(
+        id: 'evt-${DateTime.now().microsecondsSinceEpoch}',
+        projectId: projectId,
+        at: DateTime.now(),
+        kind: kind,
+        summary: summary,
+        taskName: taskName,
+        actor: widget.currentPersonName,
+      ),
+    );
   }
 
   @override
