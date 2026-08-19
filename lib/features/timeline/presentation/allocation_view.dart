@@ -143,18 +143,22 @@ class _AllocationViewState extends State<AllocationView> {
     );
   }
 
-  DateTime _start(TaskAllocation allocation) => allocation.inheritsTaskDates
-      ? widget.schedule.tasks[allocation.taskId]!.start
-      : allocation.startDate!;
+  // Null when the allocation follows a task that no longer has a schedule entry
+  // (deleted or turned into a milestone after the allocation was made). Callers
+  // treat that as zero demand rather than crashing the whole board.
+  DateTime? _start(TaskAllocation allocation) => allocation.inheritsTaskDates
+      ? widget.schedule.tasks[allocation.taskId]?.start
+      : allocation.startDate;
 
-  DateTime _end(TaskAllocation allocation) => allocation.inheritsTaskDates
-      ? widget.schedule.tasks[allocation.taskId]!.end
-      : allocation.endDate!;
+  DateTime? _end(TaskAllocation allocation) => allocation.inheritsTaskDates
+      ? widget.schedule.tasks[allocation.taskId]?.end
+      : allocation.endDate;
 
   double _hours(TaskAllocation allocation, DateTime date) {
-    if (date.isBefore(_start(allocation)) || date.isAfter(_end(allocation))) {
-      return 0;
-    }
+    final start = _start(allocation);
+    final end = _end(allocation);
+    if (start == null || end == null) return 0;
+    if (date.isBefore(start) || date.isAfter(end)) return 0;
     return allocation.hoursPerDay;
   }
 
@@ -360,9 +364,9 @@ class _AllocationViewState extends State<AllocationView> {
     _PersonGroup group,
     List<List<DateTime>> weeks,
   ) {
-    final task = widget.tasks.firstWhere(
-      (candidate) => candidate.id == allocation.taskId,
-    );
+    final task = widget.tasks
+        .where((candidate) => candidate.id == allocation.taskId)
+        .firstOrNull;
     return Container(
       color: const Color(0xFFF8FAFD),
       child: Row(
@@ -373,7 +377,7 @@ class _AllocationViewState extends State<AllocationView> {
             child: ListTile(
               contentPadding: const EdgeInsets.only(left: 52, right: 8),
               dense: true,
-              title: Text(task.name),
+              title: Text(task?.name ?? 'Removed task'),
               subtitle: Text(
                 allocation.role.isEmpty
                     ? '${allocation.hoursPerDay.g}h/day'
@@ -381,14 +385,18 @@ class _AllocationViewState extends State<AllocationView> {
               ),
               trailing: PopupMenuButton<String>(
                 onSelected: (value) {
-                  if (value == 'open') widget.onOpenTask(task);
+                  if (value == 'open' && task != null) widget.onOpenTask(task);
                   if (value == 'edit') _edit(allocation);
                   if (value == 'delete') widget.onDelete(allocation.id);
                 },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'open', child: Text('Open task')),
-                  PopupMenuItem(value: 'edit', child: Text('Edit allocation')),
-                  PopupMenuItem(value: 'delete', child: Text('Remove')),
+                itemBuilder: (_) => [
+                  if (task != null)
+                    const PopupMenuItem(value: 'open', child: Text('Open task')),
+                  const PopupMenuItem(
+                    value: 'edit',
+                    child: Text('Edit allocation'),
+                  ),
+                  const PopupMenuItem(value: 'delete', child: Text('Remove')),
                 ],
               ),
             ),
@@ -630,9 +638,9 @@ class _AllocationDialogState extends State<_AllocationDialog> {
       text: widget.allocation?.hoursPerDay.g ?? '8',
     );
     _inherits = widget.allocation?.inheritsTaskDates ?? true;
-    final scheduled = widget.schedule.tasks[_taskId]!;
-    _start = widget.allocation?.startDate ?? scheduled.start;
-    _end = widget.allocation?.endDate ?? scheduled.end;
+    final scheduled = widget.schedule.tasks[_taskId];
+    _start = widget.allocation?.startDate ?? scheduled?.start ?? DateTime.now();
+    _end = widget.allocation?.endDate ?? scheduled?.end ?? _start;
   }
 
   /// Match an existing allocation to a person by stored id first, then by name
@@ -656,10 +664,10 @@ class _AllocationDialogState extends State<_AllocationDialog> {
   }
 
   void _selectTask(String id) {
-    final scheduled = widget.schedule.tasks[id]!;
+    final scheduled = widget.schedule.tasks[id];
     setState(() {
       _taskId = id;
-      if (_inherits) {
+      if (_inherits && scheduled != null) {
         _start = scheduled.start;
         _end = scheduled.end;
       }
@@ -708,7 +716,7 @@ class _AllocationDialogState extends State<_AllocationDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final scheduled = widget.schedule.tasks[_taskId]!;
+    final scheduled = widget.schedule.tasks[_taskId];
     return AlertDialog(
       title: Text(widget.allocation == null ? 'Add person' : 'Edit allocation'),
       content: SizedBox(
@@ -790,12 +798,14 @@ class _AllocationDialogState extends State<_AllocationDialog> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Follow task dates'),
                 subtitle: Text(
-                  '${formatDate(scheduled.start)} – ${formatDate(scheduled.end)}',
+                  scheduled == null
+                      ? '${formatDate(_start)} – ${formatDate(_end)}'
+                      : '${formatDate(scheduled.start)} – ${formatDate(scheduled.end)}',
                 ),
                 value: _inherits,
                 onChanged: (value) => setState(() {
                   _inherits = value;
-                  if (value) {
+                  if (value && scheduled != null) {
                     _start = scheduled.start;
                     _end = scheduled.end;
                   }

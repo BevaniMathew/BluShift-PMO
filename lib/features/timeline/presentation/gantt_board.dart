@@ -161,14 +161,40 @@ class GanttBoard extends StatelessWidget {
   }
 
   List<DateTime> _axisDates() {
-    var start = schedule.tasks.values.isEmpty
-        ? DateTime.now()
-        : schedule.tasks.values
-              .map((task) => task.start)
-              .reduce((a, b) => a.isBefore(b) ? a : b);
+    // Span the whole plan, not a fixed window: task bars, their baselines and
+    // the target-date marker all resolve by [dates.indexOf], so any date that
+    // falls outside the axis simply won't render. The axis must therefore reach
+    // from the earliest to the latest date anything needs to sit on.
+    DateTime? earliest;
+    DateTime? latest;
+    void include(DateTime? value) {
+      if (value == null) return;
+      final day = DateTime(value.year, value.month, value.day);
+      if (earliest == null || day.isBefore(earliest!)) earliest = day;
+      if (latest == null || day.isAfter(latest!)) latest = day;
+    }
+
+    for (final task in schedule.tasks.values) {
+      include(task.start);
+      include(task.end);
+    }
+    for (final task in tasks) {
+      include(task.baselineStartDate);
+      include(task.baselineEndDate);
+    }
+    include(targetDate);
+
+    var start = earliest ?? DateTime.now();
     start = DateTime(start.year, start.month, start.day);
+    // Reach the latest date with a few days of breathing room, never fewer than
+    // 35 days so short projects still read well, and cap the far edge so a stray
+    // far-future date can't build a runaway axis.
+    final target = (latest ?? start).add(const Duration(days: 3));
+    const minDays = 35;
+    const maxDays = 750;
     final dates = <DateTime>[start];
-    while (dates.length < 35) {
+    while (dates.length < maxDays &&
+        (dates.length < minDays || dates.last.isBefore(target))) {
       dates.add(dates.last.add(const Duration(days: 1)));
     }
     return dates;

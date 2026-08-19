@@ -68,14 +68,22 @@ class DashboardView extends StatelessWidget {
 
     var totalSale = 0.0;
     var totalCost = 0.0;
+    var scheduleErrorCount = 0;
     final progressBars = <_ProgressBar>[];
     final rollups = <String, ProjectRollup>{};
 
     for (final project in projects) {
       final schedule = _scheduleFor(project.id);
-      final margin = _marginOf(project, schedule);
-      totalSale += margin.sale;
-      totalCost += margin.cost;
+      // A project whose schedule won't calculate has no reliable cost, so it is
+      // left out of the portfolio margin entirely rather than counted as full
+      // sale against zero cost — which would silently inflate margin.
+      if (schedule == null) {
+        scheduleErrorCount++;
+      } else {
+        final margin = _marginOf(project, schedule);
+        totalSale += margin.sale;
+        totalCost += margin.cost;
+      }
       final rollup = rollupFor(
         project: project,
         tasks: planRepository.getTasks(project.id),
@@ -129,6 +137,7 @@ class DashboardView extends StatelessWidget {
               cost: totalCost,
               margin: totalMargin,
               marginPct: marginPct,
+              scheduleErrorCount: scheduleErrorCount,
             );
             if (!wide) {
               return Column(
@@ -645,12 +654,17 @@ class _MarginCard extends StatelessWidget {
     required this.cost,
     required this.margin,
     required this.marginPct,
+    this.scheduleErrorCount = 0,
   });
 
   final double sale;
   final double cost;
   final double margin;
   final double? marginPct;
+
+  /// How many projects were left out of these totals because their schedule
+  /// wouldn't calculate. Surfaced so the margin is never silently understated.
+  final int scheduleErrorCount;
 
   @override
   Widget build(BuildContext context) {
@@ -720,6 +734,29 @@ class _MarginCard extends StatelessWidget {
             _legendRow('Sale', formatMoney(sale), BluShift.blue),
             _legendRow('Cost', formatMoney(cost), BluShift.navyMid),
             _legendRow('Margin', formatMoney(margin), BluShift.green),
+            if (scheduleErrorCount > 0) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.error_outline,
+                    size: 15,
+                    color: BluShift.amber,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '$scheduleErrorCount project${scheduleErrorCount == 1 ? '' : 's'} '
+                      'excluded — schedule error',
+                      style: const TextStyle(
+                        color: BluShift.muted,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

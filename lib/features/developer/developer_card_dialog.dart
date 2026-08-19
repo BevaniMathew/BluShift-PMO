@@ -4,6 +4,7 @@ import 'package:project_planner/core/theme/app_theme.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
 import 'package:project_planner/features/timeline/domain/task_allocation.dart';
+import 'package:project_planner/features/timeline/presentation/acceptance_criteria_editor.dart';
 import 'package:project_planner/features/timeline/presentation/assignees_editor.dart';
 import 'package:project_planner/features/timeline/presentation/task_activity.dart';
 import 'package:scheduling_engine/scheduling_engine.dart';
@@ -72,6 +73,7 @@ class _DeveloperCardState extends State<_DeveloperCard> {
   late TaskHealth _health;
   DateTime? _actualEnd;
   late List<TaskNote> _notes;
+  late List<AcceptanceCriterion> _criteria;
 
   @override
   void initState() {
@@ -80,6 +82,7 @@ class _DeveloperCardState extends State<_DeveloperCard> {
     _health = widget.task.health;
     _actualEnd = widget.task.actualEndDate;
     _notes = widget.task.notes;
+    _criteria = [...widget.task.acceptanceCriteria];
   }
 
   @override
@@ -105,8 +108,19 @@ class _DeveloperCardState extends State<_DeveloperCard> {
     });
   }
 
-  void _save() {
+  Future<void> _save() async {
     final done = _actualEnd != null;
+    // Soft definition-of-done gate: completing with unmet acceptance criteria is
+    // allowed, but the developer is warned first so nothing is closed by
+    // accident.
+    if (done) {
+      final unmet = _criteria.where((c) => !c.met).length;
+      if (unmet > 0) {
+        final proceed = await _confirmIncompleteCriteria(unmet);
+        if (proceed != true) return;
+      }
+    }
+    if (!mounted) return;
     final progress = done
         ? 100
         : (int.tryParse(_progress.text) ?? widget.task.percentComplete).clamp(
@@ -132,6 +146,36 @@ class _DeveloperCardState extends State<_DeveloperCard> {
             : TaskExecutionStatus.notStarted,
         notes: _notes,
         awaitingDecision: awaiting,
+        acceptanceCriteria: _criteria,
+      ),
+    );
+  }
+
+  Future<bool?> _confirmIncompleteCriteria(int unmet) {
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.warning_amber_rounded, color: BluShift.amber),
+        title: const Text('Acceptance criteria not all met'),
+        content: SizedBox(
+          width: 420,
+          child: Text(
+            '$unmet acceptance criter${unmet == 1 ? 'ion is' : 'ia are'} not '
+            'ticked. You can still mark this complete, but the definition of '
+            'done is unmet.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Go back'),
+          ),
+          FilledButton(
+            key: const Key('confirm-incomplete-criteria'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Complete anyway'),
+          ),
+        ],
       ),
     );
   }
@@ -188,6 +232,37 @@ class _DeveloperCardState extends State<_DeveloperCard> {
                   ],
                 ),
               ),
+              if (widget.task.description.trim().isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: BluShift.wash,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: BluShift.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('DETAILS', style: BluShift.sectionLabel),
+                      const SizedBox(height: 8),
+                      Text(
+                        widget.task.description,
+                        style: const TextStyle(color: BluShift.body),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (widget.task.acceptanceCriteria.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                AcceptanceCriteriaEditor(
+                  editable: false,
+                  criteria: _criteria,
+                  onChanged: (value) => _criteria = value,
+                ),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [

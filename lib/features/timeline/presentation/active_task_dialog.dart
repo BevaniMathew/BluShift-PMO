@@ -4,6 +4,7 @@ import 'package:project_planner/features/timeline/domain/phase.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/timeline/domain/task_allocation.dart';
+import 'package:project_planner/features/timeline/presentation/acceptance_criteria_editor.dart';
 import 'package:project_planner/features/timeline/presentation/assignees_editor.dart';
 import 'package:project_planner/features/timeline/presentation/dependency_picker.dart';
 import 'package:project_planner/features/timeline/presentation/task_activity.dart';
@@ -72,12 +73,14 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
   late final TextEditingController _progressController;
+  late final TextEditingController _descriptionController;
   late String _phaseId;
   late String? _parentTaskId;
   late Set<String> _dependencyIds;
   late TaskHealth _health;
   DateTime? _actualEnd;
   late List<TaskNote> _notes;
+  late List<AcceptanceCriterion> _criteria;
 
   @override
   void initState() {
@@ -86,18 +89,23 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
     _progressController = TextEditingController(
       text: '${widget.task.percentComplete}',
     );
+    _descriptionController = TextEditingController(
+      text: widget.task.description,
+    );
     _phaseId = widget.task.phaseId;
     _parentTaskId = widget.task.parentTaskId;
     _dependencyIds = {...widget.task.dependencyTaskIds};
     _health = widget.task.health;
     _actualEnd = widget.task.actualEndDate;
     _notes = widget.task.notes;
+    _criteria = [...widget.task.acceptanceCriteria];
   }
 
   @override
   void dispose() {
     _nameController.dispose();
     _progressController.dispose();
+    _descriptionController.dispose();
     super.dispose();
   }
 
@@ -173,6 +181,10 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
             : TaskExecutionStatus.notStarted,
         health: _health,
         notes: _notes,
+        description: _descriptionController.text.trim(),
+        acceptanceCriteria: _criteria
+            .where((c) => c.text.trim().isNotEmpty)
+            .toList(),
       ),
     );
   }
@@ -260,6 +272,17 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('active-description-field'),
+                  controller: _descriptionController,
+                  minLines: 2,
+                  maxLines: 5,
+                  decoration: const InputDecoration(
+                    labelText: 'Details / context',
+                    alignLabelWithHint: true,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 DependencyField(
@@ -375,6 +398,12 @@ class _ActiveTaskDialogState extends State<_ActiveTaskDialog> {
                     _notes = value;
                     widget.onNotesChanged(value);
                   },
+                ),
+                const SizedBox(height: 16),
+                AcceptanceCriteriaEditor(
+                  editable: true,
+                  criteria: _criteria,
+                  onChanged: (value) => _criteria = value,
                 ),
               ],
             ),

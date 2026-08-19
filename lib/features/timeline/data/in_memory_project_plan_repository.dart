@@ -334,6 +334,29 @@ class InMemoryProjectPlanRepository implements ProjectPlanRepository {
           executionStatus: TaskExecutionStatus.inProgress,
           health: TaskHealth.atRisk,
           sortOrder: 0,
+          description:
+              'Build the nightly ETL that loads the three source systems '
+              '(CRM, billing, support) into the warehouse staging schema. Use '
+              'the mapping from "Source data mapping" and the target schema '
+              'from "Warehouse schema design". Idempotent reruns required.',
+          acceptanceCriteria: const [
+            AcceptanceCriterion(
+              id: 'ac-etl-1',
+              text: 'All three sources load into staging with row counts '
+                  'reconciled to source (±0).',
+              met: true,
+            ),
+            AcceptanceCriterion(
+              id: 'ac-etl-2',
+              text: 'Re-running the pipeline produces no duplicate rows '
+                  '(idempotent).',
+            ),
+            AcceptanceCriterion(
+              id: 'ac-etl-3',
+              text: 'Failed loads raise an alert and leave staging in its '
+                  'prior clean state.',
+            ),
+          ],
         ),
         PlanTask(
           id: 'dw-report',

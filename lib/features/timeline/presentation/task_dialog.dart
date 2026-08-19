@@ -3,6 +3,7 @@ import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/timeline/domain/phase.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
 import 'package:project_planner/features/timeline/domain/task_allocation.dart';
+import 'package:project_planner/features/timeline/presentation/acceptance_criteria_editor.dart';
 import 'package:project_planner/features/timeline/presentation/assignees_editor.dart';
 import 'package:project_planner/features/timeline/presentation/dependency_picker.dart';
 import 'package:scheduling_engine/scheduling_engine.dart';
@@ -85,8 +86,10 @@ class _TaskDialogState extends State<_TaskDialog> {
   static const _calculator = ScheduleCalculator();
   late final TextEditingController _nameController;
   late final TextEditingController _progressController;
+  late final TextEditingController _descriptionController;
   late final String _taskId;
   late List<TaskAllocation> _allocations;
+  late List<AcceptanceCriterion> _criteria;
   late String _phaseId;
   late DateTime _startDate;
   late DateTime _plannedEndDate;
@@ -104,6 +107,8 @@ class _TaskDialogState extends State<_TaskDialog> {
     _progressController = TextEditingController(
       text: '${task?.percentComplete ?? 0}',
     );
+    _descriptionController = TextEditingController(text: task?.description);
+    _criteria = [...?task?.acceptanceCriteria];
     _phaseId = task?.phaseId ?? widget.initialPhaseId ?? widget.phases.first.id;
     final scheduled = task == null ? null : widget.schedule.tasks[task.id];
     _startDate =
@@ -129,6 +134,7 @@ class _TaskDialogState extends State<_TaskDialog> {
   void dispose() {
     _nameController.dispose();
     _progressController.dispose();
+    _descriptionController.dispose();
     super.dispose();
   }
 
@@ -183,6 +189,17 @@ class _TaskDialogState extends State<_TaskDialog> {
       sortOrder: widget.task?.sortOrder ?? widget.tasks.length,
       baselineStartDate: widget.task?.baselineStartDate,
       baselineEndDate: widget.task?.baselineEndDate,
+      actualEndDate: widget.task?.actualEndDate,
+      effectiveEndDate: widget.task?.effectiveEndDate,
+      executionStatus:
+          widget.task?.executionStatus ?? TaskExecutionStatus.notStarted,
+      health: widget.task?.health ?? TaskHealth.onTrack,
+      notes: widget.task?.notes ?? const [],
+      awaitingDecision: widget.task?.awaitingDecision ?? false,
+      description: _descriptionController.text.trim(),
+      acceptanceCriteria: _criteria
+          .where((c) => c.text.trim().isNotEmpty)
+          .toList(),
     );
     Navigator.of(context).pop(
       TaskDraft(task: task, allocations: _allocations),
@@ -353,6 +370,20 @@ class _TaskDialogState extends State<_TaskDialog> {
                   ],
                 ),
                 const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('task-description-field'),
+                  controller: _descriptionController,
+                  minLines: 2,
+                  maxLines: 5,
+                  decoration: const InputDecoration(
+                    labelText: 'Details / context',
+                    alignLabelWithHint: true,
+                    hintText:
+                        'What the work is, why, links and anything the '
+                        'developer needs to execute it.',
+                  ),
+                ),
+                const SizedBox(height: 12),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: SizedBox(
@@ -484,6 +515,12 @@ class _TaskDialogState extends State<_TaskDialog> {
                         .where((a) => a.id != id)
                         .toList(),
                   ),
+                ),
+                const SizedBox(height: 16),
+                AcceptanceCriteriaEditor(
+                  editable: true,
+                  criteria: _criteria,
+                  onChanged: (value) => _criteria = value,
                 ),
               ],
             ),

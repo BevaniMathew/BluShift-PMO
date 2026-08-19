@@ -657,6 +657,10 @@ Map<String, dynamic> _taskToMap(PlanTask value) => {
   'executionStatus': value.executionStatus.name,
   'health': value.health.name,
   'awaitingDecision': value.awaitingDecision,
+  'description': value.description,
+  'acceptanceCriteria': value.acceptanceCriteria
+      .map((c) => {'id': c.id, 'text': c.text, 'met': c.met})
+      .toList(),
   'notes': value.notes
       .map(
         (n) => {
@@ -694,6 +698,15 @@ PlanTask _taskFromMap(String projectId, String id, Map<String, dynamic> map) =>
       ),
       health: TaskHealth.values.byName(map['health'] as String? ?? 'onTrack'),
       awaitingDecision: map['awaitingDecision'] as bool? ?? false,
+      description: map['description'] as String? ?? '',
+      acceptanceCriteria: [
+        for (final raw in map['acceptanceCriteria'] as List? ?? const [])
+          AcceptanceCriterion(
+            id: (raw as Map<String, dynamic>)['id'] as String,
+            text: raw['text'] as String? ?? '',
+            met: raw['met'] as bool? ?? false,
+          ),
+      ],
       notes: [
         for (final raw in map['notes'] as List? ?? const [])
           TaskNote(

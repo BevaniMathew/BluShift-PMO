@@ -18,6 +18,27 @@ class TaskNote {
   final String text;
 }
 
+/// A single, tickable acceptance-criterion on a task — the testable "definition
+/// of done". The PM authors the [text]; a developer can flag it [met] as they
+/// complete the work (see the developer card).
+class AcceptanceCriterion {
+  const AcceptanceCriterion({
+    required this.id,
+    required this.text,
+    this.met = false,
+  });
+
+  final String id;
+  final String text;
+  final bool met;
+
+  AcceptanceCriterion copyWith({String? text, bool? met}) => AcceptanceCriterion(
+    id: id,
+    text: text ?? this.text,
+    met: met ?? this.met,
+  );
+}
+
 class PlanTask {
   const PlanTask({
     required this.id,
@@ -40,12 +61,22 @@ class PlanTask {
     this.health = TaskHealth.onTrack,
     this.notes = const [],
     this.awaitingDecision = false,
+    this.description = '',
+    this.acceptanceCriteria = const [],
   });
 
   final String id;
   final String projectId;
   final String phaseId;
   final String name;
+
+  /// Free-form context for the developer: what the work is, why, links, and any
+  /// detail they need to execute it. Authored by the PM.
+  final String description;
+
+  /// The task's acceptance criteria / definition of done. PM-authored; the
+  /// developer ticks each one [met]. Completion warns (soft) if any are unmet.
+  final List<AcceptanceCriterion> acceptanceCriteria;
 
   /// Legacy single-owner label. Assignment is now driven by [TaskAllocation]s
   /// (see the allocation multi-select in the task dialog); kept only so seed
@@ -89,6 +120,8 @@ class PlanTask {
     TaskHealth? health,
     List<TaskNote>? notes,
     bool? awaitingDecision,
+    String? description,
+    List<AcceptanceCriterion>? acceptanceCriteria,
     bool clearParent = false,
     bool clearActualEnd = false,
     bool clearEffectiveEnd = false,
@@ -118,6 +151,8 @@ class PlanTask {
       health: health ?? this.health,
       notes: notes ?? this.notes,
       awaitingDecision: awaitingDecision ?? this.awaitingDecision,
+      description: description ?? this.description,
+      acceptanceCriteria: acceptanceCriteria ?? this.acceptanceCriteria,
     );
   }
 }
