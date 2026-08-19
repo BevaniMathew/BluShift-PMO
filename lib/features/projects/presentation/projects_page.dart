@@ -3,6 +3,8 @@ import 'package:project_planner/core/shell/app_sidebar.dart';
 import 'package:project_planner/features/dashboard/dashboard_view.dart';
 import 'package:project_planner/features/recipe/data/recipe_repository.dart';
 import 'package:project_planner/features/recipe/presentation/admin_recipes_view.dart';
+import 'package:project_planner/features/timeline/domain/task_template_repository.dart';
+import 'package:project_planner/features/timeline/presentation/admin_task_templates_view.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/people/people_view.dart';
 import 'package:project_planner/features/projects/domain/project.dart';
@@ -19,6 +21,7 @@ class ProjectsPage extends StatefulWidget {
     required this.planRepository,
     required this.peopleRepository,
     required this.recipeRepository,
+    required this.taskTemplateRepository,
     required this.currentPerson,
     required this.onSwitchPerson,
   });
@@ -27,6 +30,7 @@ class ProjectsPage extends StatefulWidget {
   final ProjectPlanRepository planRepository;
   final PeopleRepository peopleRepository;
   final RecipeRepository recipeRepository;
+  final TaskTemplateRepository taskTemplateRepository;
   final Person currentPerson;
   final ValueChanged<String> onSwitchPerson;
 
@@ -62,6 +66,7 @@ class _ProjectsPageState extends State<ProjectsPage> {
           projectRepository: widget.repository,
           repository: widget.planRepository,
           peopleRepository: widget.peopleRepository,
+          taskTemplateRepository: widget.taskTemplateRepository,
           currentPersonName: widget.currentPerson.name,
         ),
       ),
@@ -97,6 +102,12 @@ class _ProjectsPageState extends State<ProjectsPage> {
                   id: 'admin',
                   label: 'Project recipes',
                   icon: Icons.tune,
+                ),
+              if (widget.currentPerson.isAdmin)
+                const SidebarItem(
+                  id: 'templates',
+                  label: 'Task templates',
+                  icon: Icons.dashboard_customize_outlined,
                 ),
             ],
             selectedId: _section,
@@ -140,6 +151,13 @@ class _ProjectsPageState extends State<ProjectsPage> {
       case 'admin':
         if (widget.currentPerson.isAdmin) {
           return AdminRecipesView(recipeRepository: widget.recipeRepository);
+        }
+        return _actionItems();
+      case 'templates':
+        if (widget.currentPerson.isAdmin) {
+          return AdminTaskTemplatesView(
+            repository: widget.taskTemplateRepository,
+          );
         }
         return _actionItems();
       case 'projects':

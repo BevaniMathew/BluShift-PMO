@@ -7,6 +7,8 @@ import 'package:project_planner/features/recipe/data/recipe_repository.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/data/in_memory_project_repository.dart';
 import 'package:project_planner/features/timeline/data/in_memory_project_plan_repository.dart';
+import 'package:project_planner/features/timeline/data/in_memory_task_template_repository.dart';
+import 'package:project_planner/features/timeline/domain/task_template_repository.dart';
 
 class ProjectPlannerApp extends StatefulWidget {
   const ProjectPlannerApp({super.key, this.useFirebase = false});
@@ -22,6 +24,7 @@ class _ProjectPlannerAppState extends State<ProjectPlannerApp> {
   late final InMemoryProjectPlanRepository _planRepository;
   late final PeopleRepository _peopleRepository;
   late final RecipeRepository _recipeRepository;
+  late final TaskTemplateRepository _taskTemplateRepository;
 
   @override
   void initState() {
@@ -30,6 +33,7 @@ class _ProjectPlannerAppState extends State<ProjectPlannerApp> {
     _planRepository = InMemoryProjectPlanRepository.seeded();
     _peopleRepository = PeopleRepository.seeded();
     _recipeRepository = InMemoryRecipeRepository.seeded();
+    _taskTemplateRepository = InMemoryTaskTemplateRepository.seeded();
   }
 
   @override
@@ -47,6 +51,7 @@ class _ProjectPlannerAppState extends State<ProjectPlannerApp> {
               planRepository: _planRepository,
               peopleRepository: _peopleRepository,
               recipeRepository: _recipeRepository,
+              taskTemplateRepository: _taskTemplateRepository,
             ),
     );
   }
@@ -108,6 +113,7 @@ class _FirebaseWorkspaceState extends State<_FirebaseWorkspace> {
           planRepository: repositories.plans,
           peopleRepository: widget.peopleRepository,
           recipeRepository: repositories.recipes,
+          taskTemplateRepository: repositories.taskTemplates,
         );
       },
     );

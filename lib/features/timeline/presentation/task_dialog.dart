@@ -3,6 +3,7 @@ import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/timeline/domain/phase.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
 import 'package:project_planner/features/timeline/domain/task_allocation.dart';
+import 'package:project_planner/features/timeline/domain/task_template.dart';
 import 'package:project_planner/features/timeline/presentation/acceptance_criteria_editor.dart';
 import 'package:project_planner/features/timeline/presentation/assignees_editor.dart';
 import 'package:project_planner/features/timeline/presentation/dependency_picker.dart';
@@ -25,6 +26,7 @@ Future<TaskDraft?> showTaskDialog({
   required ScheduleResult schedule,
   required List<Person> people,
   required List<TaskAllocation> allocations,
+  List<TaskTemplate> templates = const [],
   PlanTask? task,
   String? initialPhaseId,
   DateTime? initialStart,
@@ -40,6 +42,7 @@ Future<TaskDraft?> showTaskDialog({
       schedule: schedule,
       people: people,
       allocations: allocations,
+      templates: templates,
       task: task,
       initialPhaseId: initialPhaseId,
       initialStart: initialStart,
@@ -57,6 +60,7 @@ class _TaskDialog extends StatefulWidget {
     required this.schedule,
     required this.people,
     required this.allocations,
+    required this.templates,
     this.task,
     this.initialPhaseId,
     this.initialStart,
@@ -70,6 +74,7 @@ class _TaskDialog extends StatefulWidget {
   final ScheduleResult schedule;
   final List<Person> people;
   final List<TaskAllocation> allocations;
+  final List<TaskTemplate> templates;
   final PlanTask? task;
   final String? initialPhaseId;
   final DateTime? initialStart;
@@ -90,6 +95,10 @@ class _TaskDialogState extends State<_TaskDialog> {
   late final String _taskId;
   late List<TaskAllocation> _allocations;
   late List<AcceptanceCriterion> _criteria;
+
+  /// Bumped whenever [_criteria] is replaced wholesale (applying a template) so
+  /// the criteria editor rebuilds from the new list instead of keeping its own.
+  int _criteriaRev = 0;
   late String _phaseId;
   late DateTime _startDate;
   late DateTime _plannedEndDate;
@@ -204,6 +213,30 @@ class _TaskDialogState extends State<_TaskDialog> {
     Navigator.of(context).pop(
       TaskDraft(task: task, allocations: _allocations),
     );
+  }
+
+  /// Pre-fill from a template without clobbering anything the PM already typed:
+  /// fill empty name/details, and append the template's criteria as fresh,
+  /// unticked items.
+  void _applyTemplate(TaskTemplate template) {
+    setState(() {
+      if (_nameController.text.trim().isEmpty) {
+        _nameController.text = template.name;
+      }
+      if (template.description.isNotEmpty) {
+        _descriptionController.text = _descriptionController.text.trim().isEmpty
+            ? template.description
+            : '${_descriptionController.text.trimRight()}\n\n${template.description}';
+      }
+      final seed = '${DateTime.now().microsecondsSinceEpoch}';
+      _criteria = [..._criteria, ...template.criteriaFor(seed)];
+      _criteriaRev++;
+    });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text('Applied template · ${template.name}')),
+      );
   }
 
   Future<void> _editDependencies(List<PlanTask> options) async {
@@ -334,6 +367,44 @@ class _TaskDialogState extends State<_TaskDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (widget.task == null && widget.templates.isNotEmpty) ...[
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: PopupMenuButton<TaskTemplate>(
+                      key: const Key('task-template-picker'),
+                      tooltip: 'Start from a template',
+                      onSelected: _applyTemplate,
+                      itemBuilder: (context) => [
+                        for (final template in widget.templates)
+                          PopupMenuItem(
+                            value: template,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(template.name),
+                                Text(
+                                  template.isDeliverableTemplate
+                                      ? 'Deliverable'
+                                      : 'Library',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.grey,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                      child: OutlinedButton.icon(
+                        onPressed: null,
+                        icon: const Icon(Icons.dashboard_customize_outlined),
+                        label: const Text('Start from template'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 Row(
                   children: [
                     Expanded(
@@ -518,6 +589,7 @@ class _TaskDialogState extends State<_TaskDialog> {
                 ),
                 const SizedBox(height: 16),
                 AcceptanceCriteriaEditor(
+                  key: ValueKey('criteria-$_criteriaRev'),
                   editable: true,
                   criteria: _criteria,
                   onChanged: (value) => _criteria = value,

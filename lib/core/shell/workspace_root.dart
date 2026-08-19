@@ -5,6 +5,7 @@ import 'package:project_planner/features/people/people_repository.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
 import 'package:project_planner/features/projects/presentation/projects_page.dart';
 import 'package:project_planner/features/timeline/domain/project_plan_repository.dart';
+import 'package:project_planner/features/timeline/domain/task_template_repository.dart';
 
 /// Chooses which shell to show based on the current identity's role, and hosts
 /// the "view as" switch between people. PMs get the full portfolio; developers
@@ -16,12 +17,14 @@ class WorkspaceRoot extends StatefulWidget {
     required this.planRepository,
     required this.peopleRepository,
     required this.recipeRepository,
+    required this.taskTemplateRepository,
   });
 
   final ProjectRepository repository;
   final ProjectPlanRepository planRepository;
   final PeopleRepository peopleRepository;
   final RecipeRepository recipeRepository;
+  final TaskTemplateRepository taskTemplateRepository;
 
   @override
   State<WorkspaceRoot> createState() => _WorkspaceRootState();
@@ -55,6 +58,7 @@ class _WorkspaceRootState extends State<WorkspaceRoot> {
         planRepository: widget.planRepository,
         peopleRepository: widget.peopleRepository,
         recipeRepository: widget.recipeRepository,
+        taskTemplateRepository: widget.taskTemplateRepository,
         currentPerson: person,
         onSwitchPerson: _switch,
       );

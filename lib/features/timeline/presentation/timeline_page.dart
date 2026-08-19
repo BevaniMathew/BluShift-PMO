@@ -16,6 +16,7 @@ import 'package:project_planner/features/timeline/domain/project_event.dart';
 import 'package:project_planner/features/timeline/domain/project_plan_repository.dart';
 import 'package:project_planner/features/timeline/domain/schedule_change.dart';
 import 'package:project_planner/features/timeline/domain/task_allocation.dart';
+import 'package:project_planner/features/timeline/domain/task_template_repository.dart';
 import 'package:project_planner/features/timeline/presentation/active_task_dialog.dart';
 import 'package:project_planner/features/timeline/presentation/allocation_view.dart';
 import 'package:project_planner/features/timeline/presentation/delivery_kanban_view.dart';
@@ -33,6 +34,7 @@ class TimelinePage extends StatefulWidget {
     required this.projectRepository,
     required this.repository,
     required this.peopleRepository,
+    this.taskTemplateRepository,
     this.currentPersonName = 'Bevani',
   });
 
@@ -40,6 +42,10 @@ class TimelinePage extends StatefulWidget {
   final ProjectRepository projectRepository;
   final ProjectPlanRepository repository;
   final PeopleRepository peopleRepository;
+
+  /// Optional so existing tests can construct the page without a template
+  /// store; when present it feeds the task dialog's "Start from template".
+  final TaskTemplateRepository? taskTemplateRepository;
   final String currentPersonName;
 
   @override
@@ -195,6 +201,8 @@ class _TimelinePageState extends State<TimelinePage> {
       schedule: _calculate(),
       people: widget.peopleRepository.getPeople(),
       allocations: _assigneesFor(task?.id ?? ''),
+      templates:
+          widget.taskTemplateRepository?.getTemplates() ?? const [],
       task: task,
       initialPhaseId: initialPhaseId,
       initialStart: initialStart,

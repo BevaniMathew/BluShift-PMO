@@ -7,30 +7,36 @@ import 'package:project_planner/features/projects/data/in_memory_project_reposit
 import 'package:project_planner/features/projects/domain/project.dart';
 import 'package:project_planner/features/projects/domain/project_repository.dart';
 import 'package:project_planner/features/timeline/data/in_memory_project_plan_repository.dart';
+import 'package:project_planner/features/timeline/data/in_memory_task_template_repository.dart';
 import 'package:project_planner/features/timeline/domain/phase.dart';
 import 'package:project_planner/features/timeline/domain/plan_task.dart';
 import 'package:project_planner/features/timeline/domain/project_event.dart';
 import 'package:project_planner/features/timeline/domain/project_plan_repository.dart';
 import 'package:project_planner/features/timeline/domain/schedule_change.dart';
 import 'package:project_planner/features/timeline/domain/task_allocation.dart';
+import 'package:project_planner/features/timeline/domain/task_template.dart';
+import 'package:project_planner/features/timeline/domain/task_template_repository.dart';
 
 class FirebaseRepositories {
   FirebaseRepositories._({
     required this.projects,
     required this.plans,
     required this.recipes,
+    required this.taskTemplates,
   });
 
   final ProjectRepository projects;
   final ProjectPlanRepository plans;
   final RecipeRepository recipes;
+  final TaskTemplateRepository taskTemplates;
 
   static Future<FirebaseRepositories> load() async {
     final firestore = FirebaseFirestore.instance;
     final recipeCache = await _loadRecipeCache(firestore);
+    final templateCache = await _loadTaskTemplateCache(firestore);
     final projectSnapshot = await firestore.collection('projects').get();
     if (projectSnapshot.docs.isEmpty) {
-      return _seed(firestore, recipeCache);
+      return _seed(firestore, recipeCache, templateCache);
     }
 
     final projects = projectSnapshot.docs
@@ -79,6 +85,7 @@ class FirebaseRepositories {
     return _build(
       firestore,
       recipeCache: recipeCache,
+      templateCache: templateCache,
       projects: projects,
       phases: phases,
       tasks: tasks,
@@ -115,9 +122,35 @@ class FirebaseRepositories {
     return InMemoryRecipeRepository(recipes);
   }
 
+  /// Load task templates from Firestore, seeding the collection with the
+  /// built-in defaults on first run.
+  static Future<InMemoryTaskTemplateRepository> _loadTaskTemplateCache(
+    FirebaseFirestore firestore,
+  ) async {
+    final snapshot = await firestore.collection('taskTemplates').get();
+    if (snapshot.docs.isEmpty) {
+      final cache = InMemoryTaskTemplateRepository.seeded();
+      final batch = firestore.batch();
+      for (final template in cache.getTemplates()) {
+        batch.set(
+          firestore.collection('taskTemplates').doc(template.id),
+          _taskTemplateToMap(template),
+        );
+      }
+      await batch.commit();
+      return cache;
+    }
+    final templates = [
+      for (final doc in snapshot.docs)
+        _taskTemplateFromMap(doc.id, doc.data()),
+    ];
+    return InMemoryTaskTemplateRepository(templates);
+  }
+
   static Future<FirebaseRepositories> _seed(
     FirebaseFirestore firestore,
     InMemoryRecipeRepository recipeCache,
+    InMemoryTaskTemplateRepository templateCache,
   ) async {
     final projectSeed = InMemoryProjectRepository.seeded();
     final planSeed = InMemoryProjectPlanRepository.seeded();
@@ -137,6 +170,7 @@ class FirebaseRepositories {
     final repositories = _build(
       firestore,
       recipeCache: recipeCache,
+      templateCache: templateCache,
       projects: projects,
       phases: phases,
       tasks: tasks,
@@ -152,6 +186,7 @@ class FirebaseRepositories {
   static FirebaseRepositories _build(
     FirebaseFirestore firestore, {
     required InMemoryRecipeRepository recipeCache,
+    required InMemoryTaskTemplateRepository templateCache,
     required List<Project> projects,
     required List<Phase> phases,
     required List<PlanTask> tasks,
@@ -176,6 +211,7 @@ class FirebaseRepositories {
         ),
       ),
       recipes: _FirestoreRecipeRepository(firestore, recipeCache),
+      taskTemplates: _FirestoreTaskTemplateRepository(firestore, templateCache),
     );
   }
 }
@@ -237,6 +273,34 @@ class _FirestoreRecipeRepository implements RecipeRepository {
       .collection('recipes')
       .doc(recipe.engagementType.name)
       .set(_recipeToMap(recipe));
+}
+
+class _FirestoreTaskTemplateRepository implements TaskTemplateRepository {
+  _FirestoreTaskTemplateRepository(this._firestore, this._cache);
+
+  final FirebaseFirestore _firestore;
+  final InMemoryTaskTemplateRepository _cache;
+
+  @override
+  List<TaskTemplate> getTemplates() => _cache.getTemplates();
+
+  @override
+  TaskTemplate saveTemplate(TaskTemplate template) {
+    final saved = _cache.saveTemplate(template);
+    unawaited(
+      _firestore
+          .collection('taskTemplates')
+          .doc(saved.id)
+          .set(_taskTemplateToMap(saved)),
+    );
+    return saved;
+  }
+
+  @override
+  void deleteTemplate(String id) {
+    _cache.deleteTemplate(id);
+    unawaited(_firestore.collection('taskTemplates').doc(id).delete());
+  }
 }
 
 class _FirestorePlanRepository implements ProjectPlanRepository {
@@ -515,6 +579,31 @@ ProjectRecipe? _recipeFromMap(String id, Map<String, dynamic> map) {
     featuresPerSprint: (map['featuresPerSprint'] as num?)?.toInt() ?? 4,
   );
 }
+
+Map<String, dynamic> _taskTemplateToMap(TaskTemplate value) => {
+  'name': value.name,
+  'description': value.description,
+  'catalogItemId': value.catalogItemId,
+  'acceptanceCriteria': value.acceptanceCriteria
+      .map((c) => {'id': c.id, 'text': c.text, 'met': c.met})
+      .toList(),
+};
+
+TaskTemplate _taskTemplateFromMap(String id, Map<String, dynamic> map) =>
+    TaskTemplate(
+      id: id,
+      name: map['name'] as String? ?? 'Untitled template',
+      description: map['description'] as String? ?? '',
+      catalogItemId: map['catalogItemId'] as String?,
+      acceptanceCriteria: [
+        for (final raw in map['acceptanceCriteria'] as List? ?? const [])
+          AcceptanceCriterion(
+            id: (raw as Map<String, dynamic>)['id'] as String,
+            text: raw['text'] as String? ?? '',
+            met: raw['met'] as bool? ?? false,
+          ),
+      ],
+    );
 
 Map<String, dynamic> _projectToMap(Project value) => {
   'name': value.name,
