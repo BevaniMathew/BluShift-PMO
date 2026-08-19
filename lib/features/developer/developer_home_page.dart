@@ -74,6 +74,7 @@ class _DeveloperHomePageState extends State<DeveloperHomePage> {
   List<_Assigned> get _assigned {
     final out = <_Assigned>[];
     for (final project in widget.repository.getProjects()) {
+      if (project.archived) continue;
       final schedule = _scheduleFor(project.id);
       for (final task in widget.planRepository.getTasks(project.id)) {
         if (task.isMilestone) continue;

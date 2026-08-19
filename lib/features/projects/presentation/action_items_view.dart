@@ -42,6 +42,7 @@ class _ActionItemsViewState extends State<ActionItemsView> {
   List<_Item> _items() {
     final items = <_Item>[];
     for (final project in widget.projectRepository.getProjects()) {
+      if (project.archived) continue;
       if (_projectId != null && project.id != _projectId) continue;
       final tasks = widget.planRepository.getTasks(project.id);
       final parentIds = tasks
@@ -126,7 +127,10 @@ class _ActionItemsViewState extends State<ActionItemsView> {
 
   @override
   Widget build(BuildContext context) {
-    final projects = widget.projectRepository.getProjects();
+    final projects = widget.projectRepository
+        .getProjects()
+        .where((p) => !p.archived)
+        .toList();
     final items = _items();
     final columns = <(String, TaskExecutionStatus, Color)>[
       ('To do', TaskExecutionStatus.notStarted, BluShift.muted),

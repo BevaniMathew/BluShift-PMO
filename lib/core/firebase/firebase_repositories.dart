@@ -237,6 +237,12 @@ class _FirestoreProjectRepository implements ProjectRepository {
 
   Future<void> syncAll() => Future.wait(_cache.getProjects().map(_save));
 
+  @override
+  void deleteProject(String id) {
+    _cache.deleteProject(id);
+    unawaited(_firestore.collection('projects').doc(id).delete());
+  }
+
   Future<void> _save(Project project) => _firestore
       .collection('projects')
       .doc(project.id)
@@ -544,6 +550,39 @@ class _FirestorePlanRepository implements ProjectPlanRepository {
       ).collection('events').doc(event.id).set(_eventToMap(event)),
     );
   }
+
+  @override
+  void deleteProjectData(String projectId) {
+    // Gather the doc ids before purging the cache, then batch-delete each
+    // subcollection doc (Firestore doesn't cascade from the parent).
+    final phaseIds = _cache.getPhases(projectId).map((p) => p.id).toList();
+    final taskIds = _cache.getTasks(projectId).map((t) => t.id).toList();
+    final changeIds =
+        _cache.getScheduleChanges(projectId).map((c) => c.id).toList();
+    final allocationIds =
+        _cache.getAllocations(projectId).map((a) => a.id).toList();
+    final eventIds = _cache.getEvents(projectId).map((e) => e.id).toList();
+    _cache.deleteProjectData(projectId);
+    _projectIds.remove(projectId);
+    final root = _root(projectId);
+    final batch = _firestore.batch();
+    for (final id in phaseIds) {
+      batch.delete(root.collection('phases').doc(id));
+    }
+    for (final id in taskIds) {
+      batch.delete(root.collection('tasks').doc(id));
+    }
+    for (final id in changeIds) {
+      batch.delete(root.collection('scheduleChanges').doc(id));
+    }
+    for (final id in allocationIds) {
+      batch.delete(root.collection('allocations').doc(id));
+    }
+    for (final id in eventIds) {
+      batch.delete(root.collection('events').doc(id));
+    }
+    unawaited(batch.commit());
+  }
 }
 
 Map<String, dynamic> _recipeToMap(ProjectRecipe value) => {
@@ -648,6 +687,7 @@ Map<String, dynamic> _projectToMap(Project value) => {
   'sprintLengthWeeks': value.sprintLengthWeeks,
   'sprintCount': value.sprintCount,
   'featuresPerSprint': value.featuresPerSprint,
+  'archived': value.archived,
 };
 
 Project _projectFromMap(String id, Map<String, dynamic> map) => Project(
@@ -709,6 +749,7 @@ Project _projectFromMap(String id, Map<String, dynamic> map) => Project(
   sprintLengthWeeks: (map['sprintLengthWeeks'] as num?)?.toInt(),
   sprintCount: (map['sprintCount'] as num?)?.toInt(),
   featuresPerSprint: (map['featuresPerSprint'] as num?)?.toInt(),
+  archived: map['archived'] as bool? ?? false,
 );
 
 Map<String, dynamic> _phaseToMap(Phase value) => {

@@ -101,6 +101,25 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
     _featuresPerSprint = recipe.featuresPerSprint;
   }
 
+  // The recipe is a pre-fill, not a lock: the PM can tick stages/items on or
+  // off here before creating (and again later on the Recipe tab).
+  void _toggleStage(int number, bool on) {
+    setState(() {
+      final stageItems = itemIdsForStages({number});
+      if (on) {
+        _stages.add(number);
+        _items.addAll(stageItems);
+      } else {
+        _stages.remove(number);
+        _items.removeAll(stageItems);
+      }
+    });
+  }
+
+  void _toggleItem(String id, bool on) {
+    setState(() => on ? _items.add(id) : _items.remove(id));
+  }
+
   @override
   void dispose() {
     _name.dispose();
@@ -667,7 +686,7 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
         ? '$phaseCount stage${phaseCount == 1 ? '' : 's'} seeded as phases'
         : '3 sprints seeded — tune lengths and dates in planning';
     final parent = _staged.where((p) => p.id == _parentProjectId).toList();
-    return Card(
+    final reviewCard = Card(
       child: Padding(
         padding: const EdgeInsets.all(22),
         child: Column(
@@ -716,6 +735,57 @@ class _ProjectSetupPageState extends State<ProjectSetupPage> {
               value:
                   '${_engagement.label} · ${_orderedSelectedItems().length} tracked item${_orderedSelectedItems().length == 1 ? '' : 's'}',
             ),
+          ],
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [reviewCard, const SizedBox(height: 16), _scopeEditor()],
+    );
+  }
+
+  /// Editable recipe scope at setup — fulfils the admin promise that a PM can
+  /// tune the recipe per project. Staged projects tick stages and their
+  /// assurance items; sprint projects tick the flat assurance checklist.
+  Widget _scopeEditor() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(22),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Customise scope',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Adjust what this project tracks. You can change it later on the '
+              'Recipe tab.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            if (_model == DeliveryModel.staged)
+              for (final stage in deliveryRecipe)
+                _StageScopeTile(
+                  stage: stage,
+                  stageOn: _stages.contains(stage.number),
+                  selectedItems: _items,
+                  onToggleStage: (on) => _toggleStage(stage.number, on),
+                  onToggleItem: _toggleItem,
+                )
+            else
+              for (final item in recipeCatalog)
+                CheckboxListTile(
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                  value: _items.contains(item.id),
+                  title: Text(item.label),
+                  subtitle: Text('Stage ${item.stageNumber} · ${item.kind.label}'),
+                  onChanged: (v) => _toggleItem(item.id, v ?? false),
+                ),
           ],
         ),
       ),
@@ -1278,6 +1348,49 @@ class _ReviewRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// One stage row in the setup wizard's scope editor: a stage on/off checkbox
+/// that expands to its individual assurance items.
+class _StageScopeTile extends StatelessWidget {
+  const _StageScopeTile({
+    required this.stage,
+    required this.stageOn,
+    required this.selectedItems,
+    required this.onToggleStage,
+    required this.onToggleItem,
+  });
+
+  final DeliveryStage stage;
+  final bool stageOn;
+  final Set<String> selectedItems;
+  final ValueChanged<bool> onToggleStage;
+  final void Function(String id, bool on) onToggleItem;
+
+  @override
+  Widget build(BuildContext context) {
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(left: 16, bottom: 8),
+      leading: Checkbox(
+        value: stageOn,
+        onChanged: (v) => onToggleStage(v ?? false),
+      ),
+      title: Text('${stage.number}. ${stage.name}'),
+      children: [
+        for (final item in stage.items)
+          CheckboxListTile(
+            dense: true,
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: EdgeInsets.zero,
+            value: selectedItems.contains(item.id),
+            title: Text(item.label),
+            subtitle: Text(item.kind.label),
+            onChanged: (v) => onToggleItem(item.id, v ?? false),
+          ),
+      ],
     );
   }
 }

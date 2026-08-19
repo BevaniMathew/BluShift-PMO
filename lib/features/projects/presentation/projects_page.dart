@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:project_planner/core/shell/app_sidebar.dart';
+import 'package:project_planner/core/theme/app_theme.dart';
 import 'package:project_planner/features/dashboard/dashboard_view.dart';
 import 'package:project_planner/features/recipe/data/recipe_repository.dart';
 import 'package:project_planner/features/recipe/presentation/admin_recipes_view.dart';
@@ -56,6 +57,44 @@ class _ProjectsPageState extends State<ProjectsPage> {
     if (project == null || !mounted) return;
     setState(() {});
     await _openProject(project);
+  }
+
+  void _setArchived(Project project, bool archived) {
+    widget.repository.saveProject(project.copyWith(archived: archived));
+    setState(() {});
+  }
+
+  Future<void> _deleteProject(Project project) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.warning_amber_rounded, color: BluShift.red),
+        title: const Text('Delete project permanently?'),
+        content: SizedBox(
+          width: 440,
+          child: Text(
+            '“${project.name}” and all its tasks, allocations, schedule changes '
+            'and history will be permanently removed. This cannot be undone.\n\n'
+            'To keep the history but hide the project, archive it instead.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: BluShift.red),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete permanently'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    widget.planRepository.deleteProjectData(project.id);
+    widget.repository.deleteProject(project.id);
+    setState(() {});
   }
 
   Future<void> _openProject(Project project) async {
@@ -148,6 +187,9 @@ class _ProjectsPageState extends State<ProjectsPage> {
         return PeopleView(
           peopleRepository: widget.peopleRepository,
           canEdit: widget.currentPerson.isAdmin,
+          // PMs can edit the rates their margins depend on (not roles), so the
+          // "no cost rate" warning is no longer a dead-end.
+          canEditRates: widget.currentPerson.isManager,
         );
       case 'admin':
         if (widget.currentPerson.isAdmin) {
@@ -169,6 +211,9 @@ class _ProjectsPageState extends State<ProjectsPage> {
           planRepository: widget.planRepository,
           peopleRepository: widget.peopleRepository,
           onOpenProject: _openProject,
+          onArchiveProject: (p) => _setArchived(p, true),
+          onRestoreProject: (p) => _setArchived(p, false),
+          onDeleteProject: _deleteProject,
         );
     }
   }

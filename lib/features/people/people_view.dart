@@ -3,17 +3,24 @@ import 'package:project_planner/core/theme/app_theme.dart';
 import 'package:project_planner/features/commercials/margin.dart';
 import 'package:project_planner/features/people/people_repository.dart';
 
-/// Org-level people management. Admins can edit roles and cost/sale rates;
-/// PMs see it read-only.
+/// Org-level people management. Admins can edit roles and cost/sale rates; PMs
+/// can edit the cost/sale rates that drive their project margins, but not roles.
 class PeopleView extends StatefulWidget {
   const PeopleView({
     super.key,
     required this.peopleRepository,
     required this.canEdit,
+    this.canEditRates = false,
   });
 
   final PeopleRepository peopleRepository;
+
+  /// Full edit (roles included) — admins only.
   final bool canEdit;
+
+  /// Edit the cost/sale rate cells only — PMs, so they can resolve the margin
+  /// gap themselves instead of hitting a dead-end. Implied by [canEdit].
+  final bool canEditRates;
 
   @override
   State<PeopleView> createState() => _PeopleViewState();
@@ -28,6 +35,7 @@ class _PeopleViewState extends State<PeopleView> {
   @override
   Widget build(BuildContext context) {
     final people = widget.peopleRepository.getPeople();
+    final canEditRates = widget.canEdit || widget.canEditRates;
     return ListView(
       children: [
         Text('ORGANISATION', style: BluShift.sectionLabel),
@@ -37,6 +45,8 @@ class _PeopleViewState extends State<PeopleView> {
         Text(
           widget.canEdit
               ? 'Manage roles and the cost / sale rates that drive project margin.'
+              : canEditRates
+              ? 'Edit the cost / sale rates that drive project margin. Roles are managed by an admin.'
               : 'Company members and their roles. Rates are managed by an admin.',
           style: Theme.of(context).textTheme.bodyMedium,
         ),
@@ -51,6 +61,7 @@ class _PeopleViewState extends State<PeopleView> {
                 _PersonRow(
                   person: people[i],
                   canEdit: widget.canEdit,
+                  canEditRates: canEditRates,
                   onChanged: _update,
                 ),
               ],
@@ -93,11 +104,13 @@ class _PersonRow extends StatelessWidget {
   const _PersonRow({
     required this.person,
     required this.canEdit,
+    required this.canEditRates,
     required this.onChanged,
   });
 
   final Person person;
   final bool canEdit;
+  final bool canEditRates;
   final ValueChanged<Person> onChanged;
 
   @override
@@ -170,7 +183,7 @@ class _PersonRow extends StatelessWidget {
             flex: 2,
             child: _RateCell(
               value: person.costRate,
-              editable: canEdit,
+              editable: canEditRates,
               fieldKey: 'cost-${person.id}',
               onSubmit: (v) => onChanged(person.copyWith(costRate: v)),
             ),
@@ -179,7 +192,7 @@ class _PersonRow extends StatelessWidget {
             flex: 2,
             child: _RateCell(
               value: person.saleRate,
-              editable: canEdit,
+              editable: canEditRates,
               fieldKey: 'sale-${person.id}',
               onSubmit: (v) => onChanged(person.copyWith(saleRate: v)),
             ),

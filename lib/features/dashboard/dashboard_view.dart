@@ -19,12 +19,18 @@ class DashboardView extends StatelessWidget {
     required this.planRepository,
     required this.peopleRepository,
     required this.onOpenProject,
+    this.onArchiveProject,
+    this.onRestoreProject,
+    this.onDeleteProject,
   });
 
   final ProjectRepository repository;
   final ProjectPlanRepository planRepository;
   final PeopleRepository peopleRepository;
   final ValueChanged<Project> onOpenProject;
+  final ValueChanged<Project>? onArchiveProject;
+  final ValueChanged<Project>? onRestoreProject;
+  final ValueChanged<Project>? onDeleteProject;
 
   ScheduleResult? _scheduleFor(String projectId) {
     try {
@@ -60,7 +66,11 @@ class DashboardView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final projects = repository.getProjects();
+    final allProjects = repository.getProjects();
+    // Archived projects drop out of every active portfolio view; they live in
+    // their own section at the bottom where they can be restored or deleted.
+    final projects = allProjects.where((p) => !p.archived).toList();
+    final archivedProjects = allProjects.where((p) => p.archived).toList();
     final active = projects
         .where((p) => p.status == ProjectStatus.active)
         .toList();
@@ -167,7 +177,18 @@ class DashboardView extends StatelessWidget {
           projects: projects,
           rollups: rollups,
           onOpenProject: onOpenProject,
+          onArchiveProject: onArchiveProject,
+          onDeleteProject: onDeleteProject,
         ),
+        if (archivedProjects.isNotEmpty) ...[
+          const SizedBox(height: 28),
+          _ArchivedSection(
+            projects: archivedProjects,
+            onOpenProject: onOpenProject,
+            onRestoreProject: onRestoreProject,
+            onDeleteProject: onDeleteProject,
+          ),
+        ],
       ],
     );
   }
@@ -286,11 +307,15 @@ class _ProjectsBoard extends StatefulWidget {
     required this.projects,
     required this.rollups,
     required this.onOpenProject,
+    this.onArchiveProject,
+    this.onDeleteProject,
   });
 
   final List<Project> projects;
   final Map<String, ProjectRollup> rollups;
   final ValueChanged<Project> onOpenProject;
+  final ValueChanged<Project>? onArchiveProject;
+  final ValueChanged<Project>? onDeleteProject;
 
   @override
   State<_ProjectsBoard> createState() => _ProjectsBoardState();
@@ -342,6 +367,8 @@ class _ProjectsBoardState extends State<_ProjectsBoard> {
               project: project,
               rollup: widget.rollups[project.id],
               onTap: () => widget.onOpenProject(project),
+              onArchive: widget.onArchiveProject,
+              onDelete: widget.onDeleteProject,
             ),
       ],
     );
@@ -365,11 +392,15 @@ class _ProjectBoardTile extends StatelessWidget {
     required this.project,
     required this.rollup,
     required this.onTap,
+    this.onArchive,
+    this.onDelete,
   });
 
   final Project project;
   final ProjectRollup? rollup;
   final VoidCallback onTap;
+  final ValueChanged<Project>? onArchive;
+  final ValueChanged<Project>? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -424,10 +455,107 @@ class _ProjectBoardTile extends StatelessWidget {
             ],
             _Pill(label: _statusLabel(project.status), color: color),
             const SizedBox(width: 6),
-            const Icon(Icons.chevron_right, color: BluShift.muted),
+            if (onArchive != null || onDelete != null)
+              PopupMenuButton<String>(
+                key: Key('project-actions-${project.id}'),
+                tooltip: 'Project actions',
+                onSelected: (value) {
+                  if (value == 'archive') onArchive?.call(project);
+                  if (value == 'delete') onDelete?.call(project);
+                },
+                itemBuilder: (context) => [
+                  if (onArchive != null)
+                    const PopupMenuItem(
+                      value: 'archive',
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.archive_outlined),
+                        title: Text('Archive'),
+                      ),
+                    ),
+                  if (onDelete != null)
+                    const PopupMenuItem(
+                      value: 'delete',
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.delete_outline, color: BluShift.red),
+                        title: Text('Delete…'),
+                      ),
+                    ),
+                ],
+              )
+            else
+              const Icon(Icons.chevron_right, color: BluShift.muted),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Archived projects: kept out of the active portfolio but restorable, or
+/// permanently deletable, from here.
+class _ArchivedSection extends StatelessWidget {
+  const _ArchivedSection({
+    required this.projects,
+    required this.onOpenProject,
+    required this.onRestoreProject,
+    required this.onDeleteProject,
+  });
+
+  final List<Project> projects;
+  final ValueChanged<Project> onOpenProject;
+  final ValueChanged<Project>? onRestoreProject;
+  final ValueChanged<Project>? onDeleteProject;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('ARCHIVED', style: BluShift.sectionLabel),
+        const SizedBox(height: 10),
+        for (final project in projects)
+          Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            child: ListTile(
+              onTap: () => onOpenProject(project),
+              leading: const Icon(
+                Icons.inventory_2_outlined,
+                color: BluShift.muted,
+              ),
+              title: Text(
+                project.name,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(project.client),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (onRestoreProject != null)
+                    IconButton(
+                      key: Key('restore-project-${project.id}'),
+                      tooltip: 'Restore',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.unarchive_outlined),
+                      onPressed: () => onRestoreProject!(project),
+                    ),
+                  if (onDeleteProject != null)
+                    IconButton(
+                      key: Key('delete-archived-${project.id}'),
+                      tooltip: 'Delete permanently',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        color: BluShift.red,
+                      ),
+                      onPressed: () => onDeleteProject!(project),
+                    ),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -461,7 +589,7 @@ class _StatTiles extends StatelessWidget {
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
-            mainAxisExtent: 94,
+            mainAxisExtent: 104,
             mainAxisSpacing: 12,
             crossAxisSpacing: 12,
           ),

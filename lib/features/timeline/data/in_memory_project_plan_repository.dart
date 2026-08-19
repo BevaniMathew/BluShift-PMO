@@ -808,6 +808,15 @@ class InMemoryProjectPlanRepository implements ProjectPlanRepository {
   void addEvent(ProjectEvent event) => _events.add(event);
 
   @override
+  void deleteProjectData(String projectId) {
+    _phases.removeWhere((p) => p.projectId == projectId);
+    _tasks.removeWhere((t) => t.projectId == projectId);
+    _changes.removeWhere((c) => c.projectId == projectId);
+    _allocations.removeWhere((a) => a.projectId == projectId);
+    _events.removeWhere((e) => e.projectId == projectId);
+  }
+
+  @override
   List<TaskAllocation> getAllocations(String projectId) => List.unmodifiable(
     _allocations.where((item) => item.projectId == projectId),
   );

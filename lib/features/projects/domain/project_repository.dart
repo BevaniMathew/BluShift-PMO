@@ -8,4 +8,8 @@ abstract interface class ProjectRepository {
   String nextProjectId();
 
   Project saveProject(Project project);
+
+  /// Permanently remove a project record. Plan data (phases/tasks/etc.) is
+  /// purged separately via [ProjectPlanRepository.deleteProjectData].
+  void deleteProject(String id);
 }

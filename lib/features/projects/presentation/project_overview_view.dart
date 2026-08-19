@@ -32,6 +32,11 @@ class ProjectOverviewView extends StatelessWidget {
         project.selectedStageNumbers.isNotEmpty &&
         gateStage == null;
     final complete = project.status == ProjectStatus.complete;
+    // Step 1 is only "done" once the essentials it claims are actually present,
+    // rather than being hardcoded complete.
+    final detailsComplete =
+        project.client.trim().isNotEmpty &&
+        (project.projectManager?.trim().isNotEmpty ?? false);
     return ListView(
       children: [
         Wrap(
@@ -128,10 +133,11 @@ class ProjectOverviewView extends StatelessWidget {
                 _WorkflowStep(
                   number: 1,
                   title: 'Project & client details',
-                  subtitle:
-                      'Client, engagement type, schedule and team captured at setup.',
-                  status: 'Complete',
-                  complete: true,
+                  subtitle: detailsComplete
+                      ? 'Client, engagement type, schedule and team captured at setup.'
+                      : 'Add the client and a project manager to finish setup.',
+                  status: detailsComplete ? 'Complete' : 'To do',
+                  complete: detailsComplete,
                 ),
                 _WorkflowStep(
                   number: 2,
@@ -189,43 +195,6 @@ class ProjectOverviewView extends StatelessWidget {
                     onTap: onOpenRecipe,
                     last: true,
                   ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.folder_copy_outlined),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Project files',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ),
-                    const Chip(label: Text('Storage connection next')),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                const Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    _FolderChip(label: '01 Initiation'),
-                    _FolderChip(label: '02 Analysis & Design'),
-                    _FolderChip(label: '03 Build'),
-                    _FolderChip(label: '04 Testing'),
-                    _FolderChip(label: '05 Deployment'),
-                    _FolderChip(label: '06 Support & Closure'),
-                  ],
-                ),
               ],
             ),
           ),
@@ -369,16 +338,3 @@ class _WorkflowStep extends StatelessWidget {
   }
 }
 
-class _FolderChip extends StatelessWidget {
-  const _FolderChip({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Chip(
-      avatar: const Icon(Icons.folder_outlined, size: 18),
-      label: Text(label),
-    );
-  }
-}

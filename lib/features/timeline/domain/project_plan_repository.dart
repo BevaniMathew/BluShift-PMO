@@ -50,4 +50,8 @@ abstract interface class ProjectPlanRepository {
   List<ProjectEvent> getEvents(String projectId);
 
   void addEvent(ProjectEvent event);
+
+  /// Purge all plan data (phases, tasks, changes, allocations, events) for a
+  /// project. Used when a project is permanently deleted.
+  void deleteProjectData(String projectId);
 }

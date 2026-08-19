@@ -111,6 +111,7 @@ class Project {
     this.sprintLengthWeeks,
     this.sprintCount,
     this.featuresPerSprint,
+    this.archived = false,
   });
 
   final String id;
@@ -157,6 +158,9 @@ class Project {
   final int? sprintCount;
   final int? featuresPerSprint;
 
+  /// Soft-removed: hidden from active portfolio views but kept and restorable.
+  final bool archived;
+
   DeliveryModel get deliveryModel => engagementType.deliveryModel;
 
   bool get isSprintBased => deliveryModel == DeliveryModel.sprints;
@@ -187,6 +191,7 @@ class Project {
     List<MarginSnapshot>? marginTrend,
     List<String>? selectedItemIds,
     List<String>? completedItemIds,
+    bool? archived,
   }) {
     return Project(
       id: id,
@@ -222,6 +227,7 @@ class Project {
       sprintLengthWeeks: sprintLengthWeeks,
       sprintCount: sprintCount,
       featuresPerSprint: featuresPerSprint,
+      archived: archived ?? this.archived,
     );
   }
 }

@@ -175,4 +175,9 @@ class InMemoryProjectRepository implements ProjectRepository {
     }
     return project;
   }
+
+  @override
+  void deleteProject(String id) {
+    _projects.removeWhere((project) => project.id == id);
+  }
 }
